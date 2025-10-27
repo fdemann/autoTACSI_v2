@@ -13,3 +13,6 @@ __pycache__/
 *.csv
 *.log
 .conda
+.txt
+autoTACSI.egg-info/dependency_links.txt
+autoTACSI.egg-info
