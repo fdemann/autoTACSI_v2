@@ -1,0 +1,35 @@
+# autoTACSI v2 - Conda Environment
+# Create with: conda env create --prefix ./.conda -f environment.yml
+# Activate with: conda activate ./.conda
+
+name: autoTACSI_v2
+
+channels:
+  - conda-forge
+  - defaults
+
+dependencies:
+  # Python version
+  - python=3.10
+
+  # Core scientific packages (install via conda for better binaries)
+  - numpy>=1.20.0
+  - opencv>=4.5.0
+  - matplotlib>=3.3.0
+  - scikit-image>=0.18.0
+  - pyyaml>=5.4.0
+  - tifffile>=2021.0.0
+  - watchdog>=2.1.0
+
+  # Development tools
+  - pytest>=6.2.0
+  - black>=21.0
+  - flake8>=3.9.0
+
+  # Pip packages (for things not in conda)
+  - pip
+  - pip:
+    - -e .  # Install autoTACSI package in editable mode
+    # Uncomment when needed:
+    # - pymmcore-plus>=0.6.0
+    # - nidaqmx>=0.6.0
