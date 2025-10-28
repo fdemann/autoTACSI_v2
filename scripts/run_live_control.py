@@ -90,7 +90,7 @@ def main():
     # 1. Create detector
     detector = MicrobotDetector(
         method=args.method,
-        threshold=args.threshold,
+        threshold_value=args.threshold,  # Note: using threshold_value to match detector.py
         min_radius=args.min_radius,
         max_radius=args.max_radius
     )

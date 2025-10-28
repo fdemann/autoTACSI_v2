@@ -17,7 +17,7 @@ from watchdog.events import FileSystemEventHandler
 class FileWatcher:
     """Watches folder for new .tif files and calls callback."""
     
-    def __init__(self, folder, callback, pattern="*.tif", skip_existing=True):
+    def __init__(self, folder, callback, pattern="*.tif", skip_existing=True, recursive=True):
         """
         Initialize file watcher.
         
@@ -26,11 +26,13 @@ class FileWatcher:
             callback: Function to call with filepath when new file appears
             pattern: File pattern to match (default: "*.tif")
             skip_existing: If True, skip files that exist when starting (default: True)
+            recursive: If True, watch subfolders too (default: True)
         """
         self.folder = Path(folder)
         self.callback = callback
         self.pattern = pattern.replace("*", "")  # Just the extension
         self.skip_existing = skip_existing
+        self.recursive = recursive
         
         # Track files we've already seen to prevent reprocessing
         self._seen_files = set()
@@ -52,8 +54,14 @@ class FileWatcher:
         
         # Mark existing files as seen if skip_existing is True
         if self.skip_existing:
-            for file in self.folder.glob(f"*{self.pattern}"):
-                self._seen_files.add(file.name)
+            if self.recursive:
+                # Search recursively for existing files
+                for file in self.folder.rglob(f"*{self.pattern}"):
+                    self._seen_files.add(file.name)
+            else:
+                # Search only in top-level folder
+                for file in self.folder.glob(f"*{self.pattern}"):
+                    self._seen_files.add(file.name)
             print(f"Skipping {len(self._seen_files)} existing files")
         
         # Create event handler
@@ -61,11 +69,11 @@ class FileWatcher:
         
         # Create and start observer
         self._observer = Observer()
-        self._observer.schedule(self._handler, str(self.folder), recursive=False)
+        self._observer.schedule(self._handler, str(self.folder), recursive=self.recursive)
         self._observer.start()
         
         self.running = True
-        print(f"Watching folder: {self.folder}")
+        print(f"Watching folder: {self.folder} (recursive={self.recursive})")
     
     def stop(self):
         """Stop watching the folder."""

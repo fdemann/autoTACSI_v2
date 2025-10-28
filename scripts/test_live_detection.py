@@ -246,7 +246,7 @@ def parse_args():
                        help='Detection method')
     
     parser.add_argument('--threshold', type=int, default=150,
-                       help='Detection threshold')
+                       help='Detection threshold (threshold_value)')
     
     parser.add_argument('--min-radius', type=int, default=30,
                        help='Minimum bot radius in pixels')
@@ -288,7 +288,7 @@ def main():
     # 1. Create detector
     detector = MicrobotDetector(
         method=args.method,
-        threshold=args.threshold,
+        threshold_value=args.threshold,  # Note: using threshold_value to match detector.py
         min_radius=args.min_radius,
         max_radius=args.max_radius
     )

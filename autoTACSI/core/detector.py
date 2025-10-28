@@ -38,6 +38,11 @@ class MicrobotDetector:
         else:
             gray = image.copy()
         
+        # Convert 16-bit images to 8-bit (common with fluorescence microscopy)
+        if gray.dtype == np.uint16:
+            # Scale from 16-bit (0-65535) to 8-bit (0-255)
+            gray = (gray / 256).astype(np.uint8)
+        
         if self.method == 'blob':
             return self._detect_blob(gray)
         elif self.method == 'contour':
