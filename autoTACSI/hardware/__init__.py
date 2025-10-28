@@ -1,9 +1,18 @@
 # autoTACSI/hardware/__init__.py
-"""Hardware control interfaces (galvo, laser, safety)."""
+"""Hardware interfaces for microscope, galvo, and laser control."""
 
-# To be implemented:
-# from .galvo_controller import GalvoController
+# Use the safe version with strict voltage enforcement by default
+from .galvo_controller_safe import (
+    GalvoController, 
+    GalvoControllerSimulated,
+    VoltageViolationError
+)
+
+# Calibration will be added next
 # from .calibration import Calibration
-# from .safety import SafetyMonitor
 
-__all__ = []
+__all__ = [
+    'GalvoController',
+    'GalvoControllerSimulated',
+    'VoltageViolationError',
+]
