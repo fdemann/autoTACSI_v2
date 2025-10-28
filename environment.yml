@@ -1,6 +1,6 @@
 # autoTACSI v2 - Conda Environment
-# Create with: conda env create --prefix ./.conda -f environment.yml
-# Activate with: conda activate ./.conda
+# Create with: conda env create --prefix ./env -f environment.yml
+# Activate with: conda activate ./env
 
 name: autoTACSI_v2
 
@@ -19,9 +19,10 @@ dependencies:
   - scikit-image>=0.18.0
   - pyyaml>=5.4.0
   - tifffile>=2021.0.0
-  - watchdog>=2.1.0
+  - pillow>=8.0.0  # For image loading (PIL)
+  - watchdog>=2.1.0  # For file watching
 
-  # Development tools
+  # Development tools (optional - comment out if not needed)
   - pytest>=6.2.0
   - black>=21.0
   - flake8>=3.9.0
@@ -29,7 +30,9 @@ dependencies:
   # Pip packages (for things not in conda)
   - pip
   - pip:
-    - -e .  # Install autoTACSI package in editable mode
-    # Uncomment when needed:
-    # - pymmcore-plus>=0.6.0
-    # - nidaqmx>=0.6.0
+    # Hardware interfaces
+    - nidaqmx>=0.6.0  # For NI-DAQ (galvo/laser control) - REQUIRED for hardware
+    # - pymmcore-plus>=0.6.0  # For Micro-Manager (optional, not currently used)
+    
+    # Install autoTACSI package in editable mode
+    - -e .

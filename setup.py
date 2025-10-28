@@ -16,12 +16,13 @@ setup(
         'tifffile>=2021.0.0',
         'scikit-image>=0.18.0',
         'pyyaml>=5.4.0',
+        'pillow>=8.0.0',  # For image loading
         'watchdog>=2.1.0',  # For file watching
+        'nidaqmx>=0.6.0',  # For NI-DAQ (galvo/laser control)
     ],
     extras_require={
-        'hardware': [
-            'pymmcore-plus>=0.6.0',  # Micro-Manager interface
-            'nidaqmx>=0.6.0',  # For NI-DAQ (galvo control)
+        'micromanager': [
+            'pymmcore-plus>=0.6.0',  # Micro-Manager interface (optional)
         ],
         'dev': [
             'pytest>=6.2.0',
@@ -32,7 +33,8 @@ setup(
     python_requires='>=3.8',
     entry_points={
         'console_scripts': [
-            'autotacsi-test=scripts.test_detection:main',
+            'autotacsi-test-detection=scripts.test_detection:main',
+            'autotacsi-test-live=scripts.test_live_detection:main',
             'autotacsi-live=scripts.run_live_control:main',
         ],
     },
