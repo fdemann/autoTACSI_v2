@@ -374,6 +374,27 @@ class GalvoController:
         self.laser_on(power)
         time.sleep(duration / 1000.0)
         self.laser_off()
+
+    #continous laser stim / turn laser on and leave on - mostly used for callibration
+    def start_continuous(self, voltage_x, voltage_y, laser_power):
+        """
+        Turn on laser continuously at specified position.
+        
+        Args:
+            voltage_x: X galvo voltage
+            voltage_y: Y galvo voltage  
+            laser_power: Laser power (0.0-1.0)
+        """
+        # Validate voltages are in safe range (e.g., ±0.8V)
+        # Set galvo positions (ao24, ao25)
+        # Set laser power (ao8, scale 0-1 to 0-5V)
+        # DO NOT return - leave outputs on
+
+    def stop_continuous(self):
+        """Turn off laser and return galvos to center."""
+        # Set laser to 0V
+        # Set galvos to 0V
+        # This is same as safety_stop()
     
     def safety_stop(self):
         """Emergency stop - return to center and turn laser off."""
