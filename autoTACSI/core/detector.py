@@ -13,12 +13,14 @@ class MicrobotDetector:
                  method: str = 'blob',
                  min_radius: int = 5,
                  max_radius: int = 50,
-                 threshold_value: Optional[float] = None):
+                 threshold_value: Optional[float] = None,
+                 circularity_threshold: float = 0.5):
         """Initialize detector with specified method and parameters."""
         self.method = method
         self.min_radius = min_radius
         self.max_radius = max_radius
         self.threshold_value = threshold_value
+        self.circularity_threshold = circularity_threshold
         
         if method == 'blob':
             params = cv2.SimpleBlobDetector_Params()
@@ -71,17 +73,42 @@ class MicrobotDetector:
         
         contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         
+        print(f"[DEBUG] Found {len(contours)} contour(s) in binary image")
+        
         microbots = []
-        for contour in contours:
+        rejected_count = 0
+        for i, contour in enumerate(contours):
             (x, y), radius = cv2.minEnclosingCircle(contour)
-            if self.min_radius <= radius <= self.max_radius:
-                area = cv2.contourArea(contour)
-                perimeter = cv2.arcLength(contour, True)
-                if perimeter > 0:
-                    circularity = 4 * np.pi * area / (perimeter * perimeter)
-                    if circularity > 0.7:
-                        center = Position(x=x, y=y)
-                        microbots.append(Microbot(center=center, radius=radius, confidence=circularity))
+            area = cv2.contourArea(contour)
+            perimeter = cv2.arcLength(contour, True)
+            
+            # Calculate circularity
+            circularity = 0
+            if perimeter > 0:
+                circularity = 4 * np.pi * area / (perimeter * perimeter)
+            
+            print(f"[DEBUG] Contour {i}: center=({x:.1f},{y:.1f}), radius={radius:.1f}px, "
+                  f"circularity={circularity:.3f}, area={area:.1f}")
+            
+            # Check radius
+            if not (self.min_radius <= radius <= self.max_radius):
+                rejected_count += 1
+                print(f"  → REJECTED: radius out of range (need {self.min_radius}-{self.max_radius}px)")
+                continue
+            
+            # Check circularity
+            if circularity > self.circularity_threshold:
+                center = Position(x=x, y=y)
+                microbots.append(Microbot(center=center, radius=radius, confidence=circularity))
+                print(f"  → ACCEPTED ✓")
+            else:
+                rejected_count += 1
+                print(f"  → REJECTED: circularity too low (need >{self.circularity_threshold})")
+        
+        if rejected_count > 0 and len(microbots) == 0:
+            print(f"[DEBUG] All {rejected_count} contour(s) were rejected.")
+            print(f"[DEBUG] Try: lower threshold, increase radius range, or use 'blob' method")
+        
         return microbots
     
     def _detect_hough(self, gray: np.ndarray) -> List[Microbot]:
