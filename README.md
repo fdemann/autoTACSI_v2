@@ -6,7 +6,9 @@ Clean, modular implementation for real-time microbot navigation with closed-loop
 
 - **Real-time detection** with 3 detection methods (blob, contour, Hough circle)
 - **File-based workflow** - NIS saves images → Python monitors folder → detects microbots → galvo control
+- **Calibration system** - Interactive galvo-to-pixel transformation with 4-point calibration
 - **Safety-enforced galvo control** with strict voltage violation checking
+- **Continuous laser control** - Start/stop methods for sustained laser output (calibration, manual control)
 - **Live visualization** with real-time matplotlib overlay
 - **CSV logging** of detections, voltages, and timestamps
 - **Modular architecture** for easy testing and development
@@ -59,6 +61,11 @@ autoTACSI_v2/
 │   ├── hardware/                      # Hardware interfaces
 │   │   └── galvo_controller.py        # GalvoController with safety enforcement
 │   │
+│   ├── calibration/                   # Calibration system
+│   │   ├── calibration_coordinator.py # CalibrationCoordinator workflow
+│   │   ├── click_selector.py          # Interactive laser spot selection
+│   │   └── transform.py               # GalvoTransform (voltage↔pixel mapping)
+│   │
 │   ├── live/                          # Real-time control
 │   │   ├── file_watcher.py            # FileWatcher for monitoring NIS folder
 │   │   ├── master_coordinator.py      # MasterCoordinator (detection→control loop)
@@ -71,6 +78,7 @@ autoTACSI_v2/
 │       └── image_io.py                # Image loading/saving (TIFF, PNG, JPG)
 │
 └── scripts/                           # Executable test/demo scripts
+    ├── callibrate_galvo.py            # Galvo calibration routine
     ├── test_detection.py              # Static image detection with interactive viz
     ├── test_live_detection.py         # Live folder monitoring + detection
     ├── test_live_detection_save.py    # Live detection with CSV logging
@@ -79,6 +87,28 @@ autoTACSI_v2/
 ```
 
 ## Usage
+
+### 0. Calibrate Galvo System (First Time Setup)
+
+**Important**: Run calibration before using the closed-loop control system to establish accurate voltage-to-pixel mapping.
+
+```bash
+python scripts/callibrate_galvo.py --folder /path/to/nis/output
+```
+
+This interactive script will:
+1. Move the laser to 4 calibration points (one in each quadrant)
+2. Wait for you to capture images with NIS
+3. Let you click on the laser spot in each image
+4. Compute and save the transformation to `calibration.json`
+
+**Calibration workflow:**
+- Remove filters so the laser is visible on camera
+- Set laser power low (default 2%) for safety
+- The script fires the laser continuously at each point
+- Capture image in NIS when laser is on
+- Click the center of the laser spot when prompted
+- Calibration file is saved and can be loaded in control scripts
 
 ### 1. Test Detection on Static Images (No Hardware)
 
@@ -138,8 +168,9 @@ The recommended workflow for developing with autoTACSI:
 1. **Test detection on static images** - Use `test_detection.py` to verify detection works
 2. **Tune parameters** - Use `test_live_detection_tune.py` for interactive parameter adjustment
 3. **Test live detection** - Use `test_live_detection.py` to verify folder monitoring works
-4. **Add galvo control** - Integrate hardware once detection is reliable
-5. **Test & iterate** - Start with simulated hardware, then move to real galvo/laser
+4. **Calibrate the galvo system** - Run `callibrate_galvo.py` to establish voltage-to-pixel mapping
+5. **Add galvo control** - Integrate hardware once detection is reliable and system is calibrated
+6. **Test & iterate** - Start with simulated hardware, then move to real galvo/laser
 
 ## Detection Methods
 
@@ -207,6 +238,21 @@ galvo = GalvoController(
     laser_channel="ao2",
     simulate=False  # Set True for testing without hardware
 )
+
+# For continuous laser control (e.g., during calibration)
+galvo.start_continuous(voltage_x=0.4, voltage_y=0.4, laser_power=0.02)
+# ... take image, process ...
+galvo.stop_continuous()
+```
+
+Calibration can be loaded from file:
+
+```python
+from autoTACSI.calibration import GalvoTransform
+
+transform = GalvoTransform.load('calibration.json')
+pixel_coords = transform.voltage_to_pixel((0.4, 0.4))
+voltage_coords = transform.pixel_to_voltage((512, 512))
 ```
 
 ## Safety Features
@@ -265,16 +311,15 @@ The system handles multiple image formats automatically:
 
 ## Known Limitations
 
-- **Calibration not yet implemented** - Pixel ↔ galvo voltage mapping is placeholder
 - **Single microbot tracking** - Currently targets only the first detected microbot
 - **No trajectory prediction** - Stimulation is reactive, not predictive
-- **Config files not yet created** - Configuration is done in code
+- **Config files not yet created** - Configuration is done in code (except calibration which uses JSON)
 
 ## Future Enhancements
 
-- Implement full calibration system for pixel-to-voltage mapping
 - Multi-microbot tracking and selection
 - Trajectory prediction and path planning
-- YAML-based configuration files
-- Real-time performance metrics
+- YAML-based configuration files for detection and control parameters
+- Real-time performance metrics and logging improvements
 - Automated testing suite
+- Advanced calibration validation and refinement tools
