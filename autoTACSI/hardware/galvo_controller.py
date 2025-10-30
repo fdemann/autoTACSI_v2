@@ -379,22 +379,60 @@ class GalvoController:
     def start_continuous(self, voltage_x, voltage_y, laser_power):
         """
         Turn on laser continuously at specified position.
-        
+        Used primarily for calibration. Leaves laser on until stop_continuous() is called.
+
         Args:
-            voltage_x: X galvo voltage
-            voltage_y: Y galvo voltage  
-            laser_power: Laser power (0.0-1.0)
+            voltage_x: X galvo voltage (-galvo_range to +galvo_range)
+            voltage_y: Y galvo voltage (-galvo_range to +galvo_range)
+            laser_power: Laser power normalized (0.0-1.0), scaled to 0-laser_max volts
+
+        Raises:
+            VoltageViolationError: If voltages exceed safe limits (strict mode)
         """
-        # Validate voltages are in safe range (e.g., ±0.8V)
-        # Set galvo positions (ao24, ao25)
-        # Set laser power (ao8, scale 0-1 to 0-5V)
-        # DO NOT return - leave outputs on
+        if self._is_emergency_stopped:
+            raise RuntimeError("Controller is emergency stopped! Cannot start continuous.")
+
+        # Scale laser power from 0-1 to 0-laser_max volts
+        power_volts = laser_power * self.laser_max
+
+        # SAFETY CHECK - validate galvo voltages
+        voltage_x, voltage_y = self._check_galvo_voltage(voltage_x, voltage_y, "start_continuous")
+
+        # SAFETY CHECK - validate laser power
+        power_volts = self._check_laser_voltage(power_volts, "start_continuous")
+
+        # Record voltage
+        self._record_voltage(voltage_x, voltage_y, power_volts, "start_continuous")
+
+        # Move galvos to position
+        self._galvo_task.write([voltage_x, voltage_y])
+        self._current_position = (voltage_x, voltage_y)
+
+        # Turn laser on at specified power
+        self._laser_task.write(power_volts)
+        self._laser_on = True
+
+        print(f"Continuous stimulation started: position=({voltage_x:.3f}V, {voltage_y:.3f}V), "
+              f"laser={power_volts:.3f}V ({laser_power:.1%})")
 
     def stop_continuous(self):
-        """Turn off laser and return galvos to center."""
-        # Set laser to 0V
-        # Set galvos to 0V
-        # This is same as safety_stop()
+        """
+        Stop continuous stimulation - turn off laser and return galvos to center.
+        This is essentially the same as safety_stop() but with explicit naming
+        for calibration workflows.
+        """
+        # Record voltage
+        self._record_voltage(0.0, 0.0, 0.0, "stop_continuous")
+
+        # Turn off laser
+        self._laser_task.write(0.0)
+        self._laser_on = False
+
+        # Return galvos to center
+        self._galvo_task.write([0.0, 0.0])
+        self._current_position = (0.0, 0.0)
+
+        print("Continuous stimulation stopped: laser off, galvos centered")
     
     def safety_stop(self):
         """Emergency stop - return to center and turn laser off."""
@@ -523,7 +561,34 @@ class GalvoControllerSimulated(GalvoController):
         x, y = self._current_position
         self._record_voltage(x, y, 0.0, "laser_off [SIM]")
         print(f"  [SIM] Laser OFF")
-    
+
+    def start_continuous(self, voltage_x, voltage_y, laser_power):
+        """Simulate continuous stimulation (still enforces safety checks!)."""
+        if self._is_emergency_stopped:
+            raise RuntimeError("Controller is emergency stopped! Cannot start continuous.")
+
+        # Scale laser power from 0-1 to 0-laser_max volts
+        power_volts = laser_power * self.laser_max
+
+        # SAFETY CHECK (even in simulation!)
+        voltage_x, voltage_y = self._check_galvo_voltage(voltage_x, voltage_y, "start_continuous [SIM]")
+        power_volts = self._check_laser_voltage(power_volts, "start_continuous [SIM]")
+
+        # Update state
+        self._current_position = (voltage_x, voltage_y)
+        self._laser_on = True
+        self._record_voltage(voltage_x, voltage_y, power_volts, "start_continuous [SIM]")
+
+        print(f"  [SIM] Continuous stimulation started: position=({voltage_x:.3f}V, {voltage_y:.3f}V), "
+              f"laser={power_volts:.3f}V ({laser_power:.1%})")
+
+    def stop_continuous(self):
+        """Simulate stopping continuous stimulation."""
+        self._laser_on = False
+        self._current_position = (0.0, 0.0)
+        self._record_voltage(0.0, 0.0, 0.0, "stop_continuous [SIM]")
+        print(f"  [SIM] Continuous stimulation stopped: laser off, galvos centered")
+
     def safety_stop(self):
         """Simulated safety stop."""
         self._current_position = (0.0, 0.0)
