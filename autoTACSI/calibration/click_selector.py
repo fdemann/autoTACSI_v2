@@ -1,13 +1,13 @@
-import numpy as np
 import matplotlib.pyplot as plt
+import numpy as np
 from pathlib import Path
 
 try:
     import tifffile
-    HAS_TIFFFILE = True
+    TIFFFILE_AVAILABLE = True
 except ImportError:
+    TIFFFILE_AVAILABLE = False
     from PIL import Image
-    HAS_TIFFFILE = False
 
 
 class ClickSelector:
@@ -28,55 +28,39 @@ class ClickSelector:
         """
         # 1. Load image
         image_path = Path(image_path)
-        if not image_path.exists():
-            print(f"ERROR: Image not found: {image_path}")
-            return None
-
-        if HAS_TIFFFILE:
+        if TIFFFILE_AVAILABLE:
             image = tifffile.imread(str(image_path))
         else:
             image = np.array(Image.open(image_path))
 
-        # Handle multi-channel images (take first channel)
+        # Handle multi-channel or 3D images (take first channel/plane)
         if image.ndim > 2:
-            image = image[..., 0] if image.shape[-1] < image.shape[0] else image[0]
+            image = image[0] if image.shape[0] < image.shape[-1] else image[:, :, 0]
 
-        # 2-3. Create figure and display
+        # 2-3. Create matplotlib figure and display
         fig, ax = plt.subplots(figsize=(10, 8))
         ax.imshow(image, cmap='gray', aspect='equal', interpolation='none')
 
-        # 4. Add title and instructions
+        # 4. Add title
         ax.set_title("Click on the laser spot", fontsize=14, fontweight='bold')
-        ax.set_xlabel("X (pixels)")
-        ax.set_ylabel("Y (pixels)")
+        ax.set_xlabel('X (pixels)')
+        ax.set_ylabel('Y (pixels)')
 
-        # Add crosshair on hover
-        def on_move(event):
-            if event.inaxes:
-                ax.axhline(event.ydata, color='red', linewidth=0.5, alpha=0.5)
-                ax.axvline(event.xdata, color='red', linewidth=0.5, alpha=0.5)
-                fig.canvas.draw_idle()
+        # 5. Get click from user
+        print("  Waiting for click... (click on the laser spot in the displayed image)")
+        plt.show(block=False)
+        clicks = plt.ginput(1, timeout=0)  # No timeout, wait indefinitely
 
-        fig.canvas.mpl_connect('motion_notify_event', on_move)
-
-        # 5. Get click position
-        print("  (Close window or press ESC to cancel)")
-        plt.tight_layout()
-
-        try:
-            clicks = plt.ginput(1, timeout=0)  # Wait indefinitely for one click
-        except Exception as e:
-            print(f"  ERROR: Failed to get click: {e}")
+        # 6. Extract coordinates
+        if not clicks:
+            # User closed window without clicking
             plt.close(fig)
             return None
+
+        x, y = clicks[0]
 
         # 7. Close figure
         plt.close(fig)
 
-        # 6, 8. Extract and return coordinates
-        if not clicks:
-            print("  No click received (cancelled)")
-            return None
-
-        x, y = clicks[0]
-        return (float(x), float(y))
+        # 8. Return coordinates as tuple
+        return (x, y)
