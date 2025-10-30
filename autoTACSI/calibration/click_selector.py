@@ -24,7 +24,7 @@ class ClickSelector:
             image_path: Path to TIFF image
 
         Returns:
-            tuple: (pixel_x, pixel_y) coordinates of click
+            tuple: (pixel_x, pixel_y) coordinates of click or None if cancelled
         """
         # 1. Load image
         image_path = Path(image_path)

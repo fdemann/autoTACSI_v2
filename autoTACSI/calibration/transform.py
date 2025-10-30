@@ -2,14 +2,15 @@ import numpy as np
 import json
 from pathlib import Path
 
+
 class GalvoTransform:
     """Affine transformation between galvo voltages and pixel coordinates."""
-    
+
     def __init__(self):
         self.matrix = None  # 2x2 matrix
         self.offset = None  # 2x1 vector
         self.fitted = False
-    
+
     def fit(self, voltage_points, pixel_points):
         """
         Compute affine transform using least squares.

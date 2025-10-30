@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Live Detection with Interactive Tuning
+Live Detection with Interactive Tuning - FIXED VERSION
 
 Workflow:
 1. Script starts and waits for first image
@@ -19,8 +19,11 @@ from datetime import datetime
 import numpy as np
 from PIL import Image
 import cv2
+import matplotlib
+matplotlib.use('TkAgg')  # Set backend before importing pyplot
 import matplotlib.pyplot as plt
 from matplotlib.patches import Circle
+import threading
 
 from autoTACSI.core import MicrobotDetector, StimulationController, Position
 from autoTACSI.live import FileWatcher
@@ -48,12 +51,14 @@ class InteractiveTuningCoordinator:
         self.log_folder = Path(log_folder) if log_folder else None
         
         # State
-        self.tuning_mode = True  # Start in tuning mode
+        self.tuning_complete = False  # Changed from tuning_mode
         self.running = False
         self.frame_count = 0
         self.detection_count = 0
-        self.first_image = None
+        
+        # For handling first image in main thread
         self.first_image_path = None
+        self.first_image_ready = threading.Event()
         
         # Detector (will be recreated after tuning)
         self.detector = None
@@ -84,34 +89,27 @@ class InteractiveTuningCoordinator:
                 f.write("timestamp,frame,num_bots,bot_x,bot_y,bot_radius,stim_x,stim_y\n")
     
     def on_new_image(self, image_path):
-        """Called when file watcher detects new image."""
+        """Called when file watcher detects new image (runs in background thread)."""
         if not self.running:
             return
         
+        # If tuning not complete, save path for main thread to handle
+        if not self.tuning_complete:
+            if self.first_image_path is None:  # Only save the very first image
+                self.first_image_path = image_path
+                self.first_image_ready.set()
+            return  # Don't process until tuning is done
+        
+        # Normal processing mode (tuning already complete)
+        self._process_image(image_path)
+    
+    def _process_image(self, image_path):
+        """Process a single image (called after tuning is complete)."""
         # Load image
         image = self._load_and_delete_image(image_path)
         if image is None:
             return
         
-        # If tuning mode and this is first image
-        if self.tuning_mode:
-            self._log("First image received - starting interactive tuning...")
-            self.first_image = image
-            self.first_image_path = Path(image_path).name
-            self._interactive_tuning()
-            # After tuning, recreate detector with final parameters
-            self._create_detector()
-            self.tuning_mode = False
-            self._log(f"Tuning complete! Final parameters:")
-            self._log(f"  Method: {self.params['method']}")
-            self._log(f"  Threshold: {self.params['threshold']}")
-            self._log(f"  Min radius: {self.params['min_radius']}px")
-            self._log(f"  Max radius: {self.params['max_radius']}px")
-            self._log("\nNow processing all subsequent images...")
-            # Don't process first image in production mode
-            return
-        
-        # Normal processing mode
         self.frame_count += 1
         start_time = time.time()
         
@@ -133,7 +131,7 @@ class InteractiveTuningCoordinator:
                 self._log(
                     f"Frame {self.frame_count}: Detected bot at ({bot_pos[0]:.0f},{bot_pos[1]:.0f}), "
                     f"radius={bot.radius:.1f}px"
-                    + (f" → Would stim at ({stim_pixel[0]:.0f},{stim_pixel[1]:.0f})" if stim_pixel else "")
+                    + (f" → Would stim at ({stim_pixel.x:.0f},{stim_pixel.y:.0f})" if stim_pixel else "")
                     + f" [{elapsed:.1f}ms]"
                 )
                 
@@ -151,20 +149,93 @@ class InteractiveTuningCoordinator:
             import traceback
             traceback.print_exc()
     
-    def _interactive_tuning(self):
-        """Interactive parameter tuning on first image."""
+    def wait_and_tune(self, file_watcher):
+        """Wait for first image and run interactive tuning (runs in main thread)."""
+        self._log("Waiting for first image to start tuning...")
+        
+        # Wait for first image
+        if not self.first_image_ready.wait(timeout=300):  # 5 minute timeout
+            self._log("ERROR: Timeout waiting for first image")
+            return False
+        
+        # Load the first image
+        self._log("First image received - starting interactive tuning...")
+        first_image = self._load_image_no_delete(self.first_image_path)
+        
+        if first_image is None:
+            self._log("ERROR: Could not load first image")
+            return False
+        
+        # Run interactive tuning (in main thread - matplotlib is happy!)
+        self._interactive_tuning(first_image, Path(self.first_image_path).name)
+        
+        # Recreate detector with final parameters
+        self._create_detector()
+        self.tuning_complete = True
+        
+        self._log(f"Tuning complete! Final parameters:")
+        self._log(f"  Method: {self.params['method']}")
+        self._log(f"  Threshold: {self.params['threshold']}")
+        self._log(f"  Min radius: {self.params['min_radius']}px")
+        self._log(f"  Max radius: {self.params['max_radius']}px")
+        
+        # Verify detector has correct parameters
+        self._log(f"Detector verification:")
+        self._log(f"  detector.method = {self.detector.method}")
+        self._log(f"  detector.threshold_value = {self.detector.threshold_value}")
+        self._log(f"  detector.min_radius = {self.detector.min_radius}")
+        self._log(f"  detector.max_radius = {self.detector.max_radius}")
+        
+        # Test detection on first image to confirm parameters work
+        test_detections = self.detector.detect(first_image)
+        self._log(f"Test detection on first image: {len(test_detections)} bot(s) found")
+        if test_detections:
+            for i, bot in enumerate(test_detections, 1):
+                self._log(f"  Bot {i}: center=({bot.center.x:.1f}, {bot.center.y:.1f}), radius={bot.radius:.1f}px")
+        
+        # CRITICAL: Clear the FileWatcher's seen files so it will process new images
+        self._log("Resetting file tracking...")
+        file_watcher._seen_files.clear()
+        
+        self._log("\nNow processing all subsequent images...")
+        
+        # Now delete the first image
+        try:
+            import os
+            os.remove(self.first_image_path)
+        except:
+            pass
+        
+        return True
+    
+    def _interactive_tuning(self, image, image_name):
+        """Interactive parameter tuning on first image (runs in main thread)."""
         print("\n" + "="*70)
         print("INTERACTIVE TUNING MODE")
         print("="*70)
         print("Adjust parameters until detection works well, then type 'continue'")
         print("="*70)
         
+        # Show initial detection with default parameters
+        print(f"\nTesting with initial parameters...")
+        print(f"[DEBUG] Image shape: {image.shape}, dtype: {image.dtype}, "
+              f"min: {image.min()}, max: {image.max()}")
+        initial_detections = self.detector.detect(image)
+        print(f"Initial detection: {len(initial_detections)} bot(s) found")
+        if initial_detections:
+            for i, bot in enumerate(initial_detections, 1):
+                print(f"  Bot {i}: center=({bot.center.x:.1f}, {bot.center.y:.1f}), radius={bot.radius:.1f}px")
+        
         while True:
             # Detect with current parameters
-            microbots = self.detector.detect(self.first_image)
+            print(f"[DEBUG] About to detect with: method={self.detector.method}, "
+                  f"threshold={self.detector.threshold_value}, "
+                  f"min_radius={self.detector.min_radius}, max_radius={self.detector.max_radius}")
+            microbots = self.detector.detect(image)
+            print(f"[DEBUG] Detection result: {len(microbots)} bot(s)")
             
             # Show results
-            self._show_tuning_view(self.first_image, microbots)
+            self._show_tuning_view(image, image_name, microbots)
             
             # Print current state
             print("\n" + "-"*70)
@@ -225,7 +296,7 @@ class InteractiveTuningCoordinator:
             else:
                 print("✗ Unknown command!")
     
-    def _show_tuning_view(self, image, microbots):
+    def _show_tuning_view(self, image, image_name, microbots):
         """Show detection results with matplotlib."""
         plt.close('all')
         
@@ -240,7 +311,7 @@ class InteractiveTuningCoordinator:
         
         # 1. Original image
         axes[0].imshow(display, cmap='gray')
-        axes[0].set_title(f'Original Image\n{self.first_image_path}', fontsize=12)
+        axes[0].set_title(f'Original Image\n{image_name}', fontsize=12)
         axes[0].axis('off')
         
         # 2. Binary threshold (if contour method)
@@ -282,6 +353,15 @@ class InteractiveTuningCoordinator:
         plt.tight_layout()
         plt.show(block=False)
         plt.pause(0.1)
+    
+    def _load_image_no_delete(self, image_path):
+        """Load image without deleting (for tuning)."""
+        try:
+            img = Image.open(image_path)
+            return np.array(img)
+        except Exception as e:
+            self._log(f"Error loading {image_path}: {e}")
+            return None
     
     def _load_and_delete_image(self, image_path):
         """Load image and immediately delete the file."""
@@ -325,7 +405,7 @@ class InteractiveTuningCoordinator:
             
             # Draw stimulation point (red cross)
             if stim_pixel:
-                x, y = int(stim_pixel[0]), int(stim_pixel[1])
+                x, y = int(stim_pixel.x), int(stim_pixel.y)
                 size = 20
                 cv2.line(annotated, (x-size, y), (x+size, y), (0, 0, 255), 3)
                 cv2.line(annotated, (x, y-size), (x, y+size), (0, 0, 255), 3)
@@ -363,10 +443,10 @@ class InteractiveTuningCoordinator:
             log_file = self.log_folder / "detection_log.csv"
             with open(log_file, 'a') as f:
                 timestamp = datetime.now().isoformat()
-                stim_x = stim_pixel[0] if stim_pixel else ""
-                stim_y = stim_pixel[1] if stim_pixel else ""
+                stim_x = stim_pixel.x if stim_pixel else ""
+                stim_y = stim_pixel.y if stim_pixel else ""
                 f.write(f"{timestamp},{self.frame_count},1,"
-                       f"{bot.center.x},{bot.centery},{bot.radius},{stim_x},{stim_y}\n")
+                       f"{bot.center.x},{bot.center.y},{bot.radius},{stim_x},{stim_y}\n")
         except Exception as e:
             self._log(f"Error saving log entry: {e}")
     
@@ -374,14 +454,13 @@ class InteractiveTuningCoordinator:
         """Start the coordinator."""
         self.running = True
         self._log("Interactive tuning coordinator started")
-        self._log("Waiting for first image to start tuning...")
     
     def stop(self):
         """Stop the coordinator."""
         self.running = False
         plt.close('all')
         self._log(f"Coordinator stopped")
-        if not self.tuning_mode:  # Only show stats if we processed frames
+        if self.tuning_complete:  # Only show stats if we processed frames
             self._log(f"  Total frames: {self.frame_count}")
             self._log(f"  Bots detected: {self.detection_count} "
                      f"({100*self.detection_count/max(1,self.frame_count):.1f}%)")
@@ -488,10 +567,17 @@ def main():
     watcher.start()
     
     print("\n✓ System running - waiting for first image...")
-    print("(Drop an image in the watch folder to start tuning)\n")
+    print("(Acquire an image in NIS to start tuning)\n")
+    
+    # Wait for first image and run tuning in main thread
+    if not coordinator.wait_and_tune(watcher):
+        print("Failed to complete tuning")
+        watcher.stop()
+        return
     
     # Run until interrupted
     try:
+        print("\n✓ Live processing active - Press Ctrl+C to stop\n")
         while True:
             time.sleep(0.1)
     except KeyboardInterrupt:
