@@ -79,7 +79,7 @@ class MasterCoordinator:
             
             # 3. Use first bot for now (later: could select closest to target)
             bot = microbots[0]
-            bot_pos = (bot.x, bot.y)
+            bot_pos = (bot.center.x, bot.center.y)
             
             # 4. Calculate where to stimulate (pixel coordinates)
             stim_pixel = self.controller.calculate_stimulation_point(

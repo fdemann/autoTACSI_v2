@@ -29,11 +29,11 @@ def main():
     # Create galvo controller
     galvo = GalvoController(
         device=args.device,
-        galvo_x_channel='ao24',
-        galvo_y_channel='ao25',
-        laser_channel='ao8',
-        galvo_range=(-0.8, 0.8),
-        laser_range=(0.0, 5.0)
+        x_channel=24,
+        y_channel=25,
+        laser_channel=8,
+        galvo_range=0.8,
+        laser_max=5.0
     )
     
     # Create calibration coordinator
