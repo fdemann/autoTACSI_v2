@@ -1,5 +1,6 @@
 import time
 import threading
+import numpy as np
 from pathlib import Path
 from .click_selector import ClickSelector
 from .transform import GalvoTransform
