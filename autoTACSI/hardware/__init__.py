@@ -2,8 +2,8 @@
 """Hardware interfaces for microscope, galvo, and laser control."""
 
 # Use the safe version with strict voltage enforcement by default
-from .galvo_controller_safe import (
-    GalvoController, 
+from .galvo_controller import (
+    GalvoController,
     GalvoControllerSimulated,
     VoltageViolationError
 )

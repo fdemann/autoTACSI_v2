@@ -18,7 +18,8 @@ from pathlib import Path
 # NOTE: These imports assume autoTACSI is installed or PYTHONPATH is set
 # If running from project root: export PYTHONPATH=/path/to/autoTACSI_v2
 from autoTACSI.core import MicrobotDetector, StimulationController, Position
-from autoTACSI.hardware import GalvoController, Calibration
+from autoTACSI.hardware import GalvoController
+from autoTACSI.calibration import GalvoTransform
 from autoTACSI.live import FileWatcher, MasterCoordinatorWithViewer
 
 
@@ -103,11 +104,11 @@ def main():
     
     # 4. Load calibration
     try:
-        calibration = Calibration.load(args.calibration)
+        calibration = GalvoTransform.load(args.calibration)
     except:
         print(f"WARNING: Could not load calibration from {args.calibration}")
         print("Using default calibration (1:1 pixel to voltage)")
-        calibration = Calibration()  # Default
+        calibration = GalvoTransform()  # Default
     
     # 5. Create master coordinator (with optional viewer)
     coordinator = MasterCoordinatorWithViewer(

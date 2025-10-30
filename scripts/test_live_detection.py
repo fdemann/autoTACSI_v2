@@ -99,7 +99,7 @@ class DetectionCoordinator:
                 self.last_detection_time = time.time()
                 
                 bot = microbots[0]  # First bot
-                bot_pos = (bot.x, bot.y)
+                bot_pos = (bot.center.x, bot.center.y)
                 
                 # Calculate where we WOULD stimulate (if we had galvo control)
                 if self.controller and self.target:
@@ -173,7 +173,7 @@ class DetectionCoordinator:
                 stim_y = stim_pixel[1] if stim_pixel else ""
                 
                 f.write(f"{timestamp},{self.frame_count},1,"
-                       f"{bot.x},{bot.y},{bot.radius},"
+                       f"{bot.center.x},{bot.center.y},{bot.radius},"
                        f"{stim_x},{stim_y}\n")
         
         except Exception as e:

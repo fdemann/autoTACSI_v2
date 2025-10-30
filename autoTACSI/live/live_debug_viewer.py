@@ -109,11 +109,11 @@ class LiveDebugViewer:
                 # Draw detections (blue circles)
                 if self._detections:
                     for bot in self._detections:
-                        circle = Circle((bot.x, bot.y), bot.radius, 
+                        circle = Circle((bot.center.x, bot.center.y), bot.radius,
                                       fill=False, edgecolor='cyan', linewidth=2)
                         self._ax.add_patch(circle)
                         # Add label
-                        self._ax.text(bot.x, bot.y - bot.radius - 10, 
+                        self._ax.text(bot.center.x, bot.center.y - bot.radius - 10,
                                     f"Bot", color='cyan', fontsize=10,
                                     ha='center', va='bottom',
                                     bbox=dict(boxstyle='round', facecolor='black', alpha=0.7))
@@ -190,7 +190,7 @@ class MasterCoordinatorWithViewer(MasterCoordinator):
             
             if microbots:
                 bot = microbots[0]
-                bot_pos = (bot.x, bot.y)
+                bot_pos = (bot.center.x, bot.center.y)
                 
                 stim_pixel = self.controller.calculate_stimulation_point(bot, self.target)
                 

@@ -302,7 +302,7 @@ class InteractiveTuningCoordinator:
         
         # Convert to 8-bit for display
         if image.dtype == np.uint16:
-            display = (image / 256).astype(np.uint8)
+            display = (image >> 8).astype(np.uint8)
         else:
             display = image.copy()
         
@@ -316,7 +316,7 @@ class InteractiveTuningCoordinator:
         
         # 2. Binary threshold (if contour method)
         if self.params['method'] == 'contour':
-            gray8 = display if display.dtype == np.uint8 else (display / 256).astype(np.uint8)
+            gray8 = display if display.dtype == np.uint8 else (display >> 8).astype(np.uint8)
             if self.params['threshold'] is not None:
                 _, binary = cv2.threshold(gray8, self.params['threshold'], 255, cv2.THRESH_BINARY)
             else:
@@ -386,7 +386,7 @@ class InteractiveTuningCoordinator:
         try:
             # Convert to 8-bit and color
             if image.dtype == np.uint16:
-                gray8 = (image / 256).astype(np.uint8)
+                gray8 = (image >> 8).astype(np.uint8)
             else:
                 gray8 = image if image.dtype == np.uint8 else image.astype(np.uint8)
             

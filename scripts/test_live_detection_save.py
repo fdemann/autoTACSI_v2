@@ -166,7 +166,7 @@ class DetectionCoordinatorSaveImages:
             
             # Draw detected bots (blue circles)
             for bot in microbots:
-                center = (int(bot.centerx), int(bot.center.y))
+                center = (int(bot.center.x), int(bot.center.y))
                 radius = int(bot.radius)
                 cv2.circle(annotated, center, radius, (255, 0, 0), 2)  # Blue circle
                 cv2.putText(annotated, "Bot", (center[0]-20, center[1]-radius-10),
