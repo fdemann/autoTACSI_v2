@@ -1,5 +1,6 @@
 import time
 import threading
+import os
 import numpy as np
 from pathlib import Path
 from .click_selector import ClickSelector
@@ -8,19 +9,22 @@ from .transform import GalvoTransform
 class CalibrationCoordinator:
     """Manages the calibration workflow."""
     
-    def __init__(self, galvo, watch_folder, laser_power=0.02):
+    def __init__(self, galvo, watch_folder, laser_power=0.02, delete_images_after_use=False):
         """
         Initialize calibration coordinator.
-        
+
         Args:
             galvo: GalvoController instance
             watch_folder: Folder where NIS saves images
             laser_power: Laser power for calibration (0.0-1.0, default 0.02 = 2%)
+            delete_images_after_use: If True, delete calibration images after processing.
+                                    Default False to preserve images for review.
         """
         self.galvo = galvo
         self.watch_folder = Path(watch_folder)
         self.laser_power = laser_power
-        
+        self.delete_images_after_use = delete_images_after_use
+
         # Calibration points in each quadrant
         self.test_voltages = [
             (0.4, 0.4),    # Top-right
@@ -28,10 +32,10 @@ class CalibrationCoordinator:
             (-0.4, -0.4),  # Bottom-left
             (0.4, -0.4)    # Bottom-right
         ]
-        
+
         self.calibration_points = []  # Will store [(voltage, pixel), ...]
         self.click_selector = ClickSelector()
-        
+
         # For waiting on images
         self._new_image_path = None
         self._image_event = threading.Event()
@@ -129,7 +133,15 @@ class CalibrationCoordinator:
         print(f"  Image received: {self._new_image_path}")
         print("  Click on the laser spot in the image...")
         pixel = self.click_selector.get_click_position(self._new_image_path)
-        
+
+        # 6. Delete image if requested
+        if self.delete_images_after_use and pixel is not None:
+            try:
+                os.remove(self._new_image_path)
+                print(f"  Deleted calibration image: {Path(self._new_image_path).name}")
+            except Exception as e:
+                print(f"  Warning: Could not delete {Path(self._new_image_path).name}: {e}")
+
         return pixel
     
     def _on_calibration_image(self, image_path):

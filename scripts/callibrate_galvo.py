@@ -21,7 +21,9 @@ def main():
                        help='Laser power for calibration (default: 0.02 = 2%%)')
     parser.add_argument('--device', default='Dev1',
                        help='NI-DAQ device name (default: Dev1)')
-    
+    parser.add_argument('--delete-images', action='store_true',
+                       help='Delete calibration images after use (default: keep for review)')
+
     args = parser.parse_args()
     
     print("\nInitializing hardware...")
@@ -40,7 +42,8 @@ def main():
     coordinator = CalibrationCoordinator(
         galvo=galvo,
         watch_folder=args.folder,
-        laser_power=args.laser_power
+        laser_power=args.laser_power,
+        delete_images_after_use=args.delete_images
     )
     
     # Run calibration
