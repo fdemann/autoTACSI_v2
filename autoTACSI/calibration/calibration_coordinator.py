@@ -1,17 +1,19 @@
 import time
 import threading
+import signal
+import sys
 import numpy as np
 from pathlib import Path
 from .click_selector import ClickSelector
 from .transform import GalvoTransform
 
 class CalibrationCoordinator:
-    """Manages the calibration workflow."""
-    
+    """Manages the calibration workflow with signal handling for safety."""
+
     def __init__(self, galvo, watch_folder, laser_power=0.02):
         """
         Initialize calibration coordinator.
-        
+
         Args:
             galvo: GalvoController instance
             watch_folder: Folder where NIS saves images
@@ -20,6 +22,12 @@ class CalibrationCoordinator:
         self.galvo = galvo
         self.watch_folder = Path(watch_folder)
         self.laser_power = laser_power
+
+        # Signal handling for safety
+        self._original_sigint = None
+        self._original_sigterm = None
+        self._original_sighup = None
+        self._signal_handlers_installed = False
         
         # Calibration points in each quadrant
         self.test_voltages = [
@@ -35,7 +43,79 @@ class CalibrationCoordinator:
         # For waiting on images
         self._new_image_path = None
         self._image_event = threading.Event()
-    
+
+    def _signal_handler(self, signum, frame):
+        """
+        Handle termination signals to ensure safe hardware shutdown.
+
+        CRITICAL: If terminal is closed or process killed during calibration,
+        we MUST turn off the laser and center the galvos.
+        """
+        signal_name = signal.Signals(signum).name
+        print(f"\n\n{'!'*60}")
+        print(f"!!! SIGNAL RECEIVED: {signal_name} !!!")
+        print(f"!!! Emergency shutdown during calibration !!!")
+        print(f"{'!'*60}\n")
+
+        try:
+            # Turn off laser and center galvos
+            self.galvo.stop_continuous()
+            print("✓ Laser turned off, galvos centered")
+        except Exception as e:
+            print(f"✗ Error during stop_continuous: {e}")
+            # Fallback: try direct shutdown
+            try:
+                self.galvo.safety_stop()
+                print("✓ Safety stop executed")
+            except Exception as e2:
+                print(f"✗ Error during safety_stop: {e2}")
+                # Last resort: direct DAQ writes
+                try:
+                    if hasattr(self.galvo, '_laser_task') and self.galvo._laser_task:
+                        self.galvo._laser_task.write(0.0)
+                    if hasattr(self.galvo, '_galvo_task') and self.galvo._galvo_task:
+                        self.galvo._galvo_task.write([0.0, 0.0])
+                    print("✓ Emergency hardware reset completed")
+                except Exception as e3:
+                    print(f"✗ Critical failure in emergency shutdown: {e3}")
+
+        # Restore original signal handlers
+        self._uninstall_signal_handlers()
+
+        print("\nExiting due to signal...")
+        sys.exit(0)
+
+    def _install_signal_handlers(self):
+        """Install signal handlers for safe shutdown."""
+        if self._signal_handlers_installed:
+            return
+
+        print("  [CalibrationCoordinator] Installing signal handlers for safe shutdown...")
+        try:
+            self._original_sigint = signal.signal(signal.SIGINT, self._signal_handler)
+            self._original_sigterm = signal.signal(signal.SIGTERM, self._signal_handler)
+            self._original_sighup = signal.signal(signal.SIGHUP, self._signal_handler)
+            self._signal_handlers_installed = True
+            print("  [CalibrationCoordinator] ✓ Signal handlers installed (SIGINT, SIGTERM, SIGHUP)")
+        except Exception as e:
+            print(f"  [CalibrationCoordinator] ⚠ Warning: Could not install signal handlers: {e}")
+
+    def _uninstall_signal_handlers(self):
+        """Restore original signal handlers."""
+        if not self._signal_handlers_installed:
+            return
+
+        try:
+            if self._original_sigint is not None:
+                signal.signal(signal.SIGINT, self._original_sigint)
+            if self._original_sigterm is not None:
+                signal.signal(signal.SIGTERM, self._original_sigterm)
+            if self._original_sighup is not None:
+                signal.signal(signal.SIGHUP, self._original_sighup)
+            self._signal_handlers_installed = False
+        except Exception as e:
+            print(f"  [CalibrationCoordinator] ⚠ Warning: Could not restore signal handlers: {e}")
+
     def run_calibration(self):
         """
         Run full calibration sequence.
@@ -54,7 +134,10 @@ class CalibrationCoordinator:
         print("5. Click on laser spot in displayed image")
         print("="*70)
         input("Press Enter when ready to start...")
-        
+
+        # Install signal handlers for safe shutdown during calibration
+        self._install_signal_handlers()
+
         # Start file watcher
         from autoTACSI.live import FileWatcher
         watcher = FileWatcher(
@@ -92,9 +175,11 @@ class CalibrationCoordinator:
             print("="*70)
             
             return transform
-            
+
         finally:
             watcher.stop()
+            # Restore original signal handlers
+            self._uninstall_signal_handlers()
     
     def _calibrate_one_point(self, voltage):
         """
