@@ -1,13 +1,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 from pathlib import Path
-
-try:
-    import tifffile
-    TIFFFILE_AVAILABLE = True
-except ImportError:
-    TIFFFILE_AVAILABLE = False
-    from PIL import Image
+from autoTACSI.utils.image_io import load_image
 
 
 class ClickSelector:
@@ -26,12 +20,8 @@ class ClickSelector:
         Returns:
             tuple: (pixel_x, pixel_y) coordinates of click or None if cancelled
         """
-        # 1. Load image
-        image_path = Path(image_path)
-        if TIFFFILE_AVAILABLE:
-            image = tifffile.imread(str(image_path))
-        else:
-            image = np.array(Image.open(image_path))
+        # 1. Load image using centralized loader
+        image = load_image(image_path)
 
         # Handle multi-channel or 3D images (take first channel/plane)
         if image.ndim > 2:

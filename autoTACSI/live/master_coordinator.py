@@ -14,16 +14,17 @@ from pathlib import Path
 from datetime import datetime
 import numpy as np
 from PIL import Image
+from autoTACSI.utils.image_io import load_image_with_cleanup
 
 
 class MasterCoordinator:
     """Coordinates detection, calculation, and stimulation."""
     
-    def __init__(self, detector, controller, galvo, calibration, target, 
-                 log_folder=None, enable_logging=True):
+    def __init__(self, detector, controller, galvo, calibration, target,
+                 log_folder=None, enable_logging=True, delete_images_after_use=True):
         """
         Initialize the master coordinator.
-        
+
         Args:
             detector: MicrobotDetector instance
             controller: StimulationController instance
@@ -32,6 +33,8 @@ class MasterCoordinator:
             target: Target position (Position object with x, y)
             log_folder: Where to save logs (default: None = don't save)
             enable_logging: Whether to print log messages (default: True)
+            delete_images_after_use: If True, delete images after loading (default: True)
+                                    Set to False for debugging to preserve images
         """
         self.detector = detector
         self.controller = controller
@@ -40,12 +43,13 @@ class MasterCoordinator:
         self.target = target
         self.log_folder = Path(log_folder) if log_folder else None
         self.enable_logging = enable_logging
-        
+        self.delete_images_after_use = delete_images_after_use
+
         # State
         self.running = False
         self.frame_count = 0
         self.last_stimulation_time = None
-        
+
         # Create log folder if needed
         if self.log_folder:
             self.log_folder.mkdir(parents=True, exist_ok=True)
@@ -114,33 +118,15 @@ class MasterCoordinator:
     
     def _load_and_delete_image(self, image_path):
         """
-        Load image and immediately delete the file.
-        
+        Load image and optionally delete the file.
+
         Args:
             image_path: Path to image file
-            
+
         Returns:
             numpy array or None if loading failed
         """
-        try:
-            # Load image
-            img = Image.open(image_path)
-            image_array = np.array(img)
-            
-            # Delete file immediately after loading
-            os.remove(image_path)
-            
-            return image_array
-        
-        except Exception as e:
-            self._log(f"Error loading/deleting {image_path}: {e}")
-            # Try to delete anyway
-            try:
-                if os.path.exists(image_path):
-                    os.remove(image_path)
-            except:
-                pass
-            return None
+        return load_image_with_cleanup(image_path, delete_after=self.delete_images_after_use)
     
     def _log(self, message):
         """Print log message if logging enabled."""

@@ -27,43 +27,46 @@ import threading
 
 from autoTACSI.core import MicrobotDetector, StimulationController, Position
 from autoTACSI.live import FileWatcher
+from autoTACSI.utils.image_io import load_image_with_cleanup
 
 
 class InteractiveTuningCoordinator:
     """Coordinator with interactive parameter tuning on first image."""
     
     def __init__(self, initial_params, controller=None, target=None,
-                 output_folder=None, log_folder=None):
+                 output_folder=None, log_folder=None, delete_images_after_use=True):
         """
         Initialize coordinator with interactive tuning.
-        
+
         Args:
             initial_params: Dict with method, threshold, min_radius, max_radius
             controller: StimulationController (optional)
             target: Target position (optional)
             output_folder: Where to save annotated images
             log_folder: Where to save CSV log
+            delete_images_after_use: If True, delete images after loading (default: True)
         """
         self.params = initial_params.copy()
         self.controller = controller
         self.target = target
         self.output_folder = Path(output_folder) if output_folder else Path("detection_output")
         self.log_folder = Path(log_folder) if log_folder else None
-        
+        self.delete_images_after_use = delete_images_after_use
+
         # State
         self.tuning_complete = False  # Changed from tuning_mode
         self.running = False
         self.frame_count = 0
         self.detection_count = 0
-        
+
         # For handling first image in main thread
         self.first_image_path = None
         self.first_image_ready = threading.Event()
-        
+
         # Detector (will be recreated after tuning)
         self.detector = None
         self._create_detector()
-        
+
         # Create folders
         self.output_folder.mkdir(parents=True, exist_ok=True)
         if self.log_folder:
@@ -356,30 +359,11 @@ class InteractiveTuningCoordinator:
     
     def _load_image_no_delete(self, image_path):
         """Load image without deleting (for tuning)."""
-        try:
-            img = Image.open(image_path)
-            return np.array(img)
-        except Exception as e:
-            self._log(f"Error loading {image_path}: {e}")
-            return None
+        return load_image_with_cleanup(image_path, delete_after=False)
     
     def _load_and_delete_image(self, image_path):
-        """Load image and immediately delete the file."""
-        try:
-            img = Image.open(image_path)
-            image_array = np.array(img)
-            import os
-            os.remove(image_path)
-            return image_array
-        except Exception as e:
-            self._log(f"Error loading/deleting {image_path}: {e}")
-            try:
-                import os
-                if os.path.exists(image_path):
-                    os.remove(image_path)
-            except:
-                pass
-            return None
+        """Load image and optionally delete the file."""
+        return load_image_with_cleanup(image_path, delete_after=self.delete_images_after_use)
     
     def _save_annotated_image(self, image, microbots, stim_pixel):
         """Save image with annotations to output folder."""

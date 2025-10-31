@@ -25,16 +25,18 @@ from PIL import Image
 # If running from project root: export PYTHONPATH=/path/to/autoTACSI_v2
 from autoTACSI.core import MicrobotDetector, StimulationController, Position
 from autoTACSI.live import FileWatcher, LiveDebugViewer
+from autoTACSI.utils.image_io import load_image_with_cleanup
 
 
 class DetectionCoordinator:
     """Simplified coordinator for detection testing (no hardware)."""
     
-    def __init__(self, detector, controller=None, target=None, 
-                 enable_viewer=True, enable_logging=True, log_folder=None):
+    def __init__(self, detector, controller=None, target=None,
+                 enable_viewer=True, enable_logging=True, log_folder=None,
+                 delete_images_after_use=True):
         """
         Initialize detection coordinator.
-        
+
         Args:
             detector: MicrobotDetector instance
             controller: StimulationController (optional, for calculating where WOULD stimulate)
@@ -42,22 +44,24 @@ class DetectionCoordinator:
             enable_viewer: Show matplotlib visualization
             enable_logging: Print log messages
             log_folder: Where to save CSV log (optional)
+            delete_images_after_use: If True, delete images after loading (default: True)
         """
         self.detector = detector
         self.controller = controller
         self.target = target
         self.enable_logging = enable_logging
         self.log_folder = Path(log_folder) if log_folder else None
-        
+        self.delete_images_after_use = delete_images_after_use
+
         # Create viewer if requested
         self.viewer = LiveDebugViewer() if enable_viewer else None
-        
+
         # State
         self.running = False
         self.frame_count = 0
         self.detection_count = 0
         self.last_detection_time = None
-        
+
         # Create log folder if needed
         if self.log_folder:
             self.log_folder.mkdir(parents=True, exist_ok=True)
@@ -133,28 +137,8 @@ class DetectionCoordinator:
             self._log(f"Frame {self.frame_count}: ERROR - {e}")
     
     def _load_and_delete_image(self, image_path):
-        """Load image and immediately delete the file."""
-        try:
-            # Load image
-            img = Image.open(image_path)
-            image_array = np.array(img)
-            
-            # Delete file immediately after loading
-            import os
-            os.remove(image_path)
-            
-            return image_array
-        
-        except Exception as e:
-            self._log(f"Error loading/deleting {image_path}: {e}")
-            # Try to delete anyway
-            try:
-                import os
-                if os.path.exists(image_path):
-                    os.remove(image_path)
-            except:
-                pass
-            return None
+        """Load image and optionally delete the file."""
+        return load_image_with_cleanup(image_path, delete_after=self.delete_images_after_use)
     
     def _log(self, message):
         """Print log message if logging enabled."""
