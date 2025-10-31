@@ -359,12 +359,7 @@ class InteractiveTuningCoordinator:
     
     def _load_image_no_delete(self, image_path):
         """Load image without deleting (for tuning)."""
-        try:
-            img = Image.open(image_path)
-            return np.array(img)
-        except Exception as e:
-            self._log(f"Error loading {image_path}: {e}")
-            return None
+        return load_image_with_cleanup(image_path, delete_after=False)
     
     def _load_and_delete_image(self, image_path):
         """Load image and optionally delete the file."""
