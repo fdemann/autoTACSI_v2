@@ -2,6 +2,8 @@
 GalvoController - Hardware interface with STRICT SAFETY ENFORCEMENT.
 
 CRITICAL SAFETY FEATURES:
+- SINGLETON: Only one instance allowed (prevents DAQ conflicts)
+- Signal handlers: Emergency shutdown if terminal closes (SIGHUP, SIGTERM, SIGINT)
 - Raises exceptions if voltage limits exceeded (doesn't silently clamp)
 - Emergency stop on any violation
 - Voltage history logging
@@ -13,6 +15,8 @@ Hardware limits (DO NOT EXCEED):
 """
 import nidaqmx
 import time
+import signal
+import sys
 from typing import Tuple, Optional, List
 from datetime import datetime
 from pathlib import Path
@@ -24,12 +28,43 @@ class VoltageViolationError(Exception):
 
 
 class GalvoController:
-    """Interface to galvo/laser hardware with strict safety enforcement."""
-    
+    """
+    Interface to galvo/laser hardware with strict safety enforcement.
+
+    SINGLETON: Only one instance allowed at a time to prevent DAQ conflicts
+    and ensure clear hardware ownership.
+    """
+
+    # SINGLETON INSTANCE
+    _instance = None
+
     # HARDWARE SAFETY LIMITS - DO NOT MODIFY
     GALVO_ABS_MAX = 0.8   # ±0.8V absolute maximum for galvos
     LASER_ABS_MAX = 5.0   # 5.0V absolute maximum for laser
-    
+
+    def __new__(cls, *args, **kwargs):
+        """
+        Singleton pattern: Only allow one instance at a time.
+
+        This prevents:
+        - DAQ task conflicts (can't create multiple tasks on same channels)
+        - Signal handler conflicts
+        - Ambiguity about which instance controls hardware
+
+        Raises:
+            RuntimeError: If instance already exists
+        """
+        if cls._instance is not None:
+            raise RuntimeError(
+                "GalvoController instance already exists! "
+                "Only one instance allowed to prevent hardware conflicts. "
+                "Call close() on the existing instance before creating a new one.\n"
+                "Tip: Use 'with GalvoController(...) as galvo:' for automatic cleanup."
+            )
+        instance = super().__new__(cls)
+        cls._instance = instance
+        return instance
+
     def __init__(self, device="Dev1", x_channel=24, y_channel=25, laser_channel=8,
                  galvo_range=0.8, laser_max=5.0, default_power=0.1,
                  strict_mode=True, log_violations=True, violation_log_path="voltage_violations.log"):
@@ -77,9 +112,19 @@ class GalvoController:
         # Voltage history for debugging
         self._voltage_history: List[dict] = []
         self._max_history_size = 1000
-        
+
+        # Signal handling for emergency shutdown
+        self._original_sigint = None
+        self._original_sigterm = None
+        self._original_sighup = None
+        self._signal_handlers_installed = False
+
         # Initialize hardware
         self._initialize()
+
+        # Install signal handlers AFTER hardware is initialized
+        # This ensures cleanup handlers are ready as soon as hardware is active
+        self._install_signal_handlers()
     
     def _initialize(self):
         """Create and configure DAQ tasks."""
@@ -262,7 +307,99 @@ class GalvoController:
         # Limit history size
         if len(self._voltage_history) > self._max_history_size:
             self._voltage_history.pop(0)
-    
+
+    def _signal_handler(self, signum, frame):
+        """
+        CRITICAL: Emergency hardware shutdown when process receives termination signal.
+
+        This handles terminal close (SIGHUP), kill commands (SIGTERM), and Ctrl+C (SIGINT).
+        It's essential for preventing the laser from staying on if the program terminates
+        unexpectedly.
+
+        Three-level safety fallback:
+        1. Try safety_stop() - standard emergency shutdown
+        2. Try direct laser off + galvo center
+        3. Exit process
+
+        Args:
+            signum: Signal number
+            frame: Current stack frame (unused)
+        """
+        signal_name = signal.Signals(signum).name
+        print(f"\n\n{'!'*70}")
+        print(f"!!! CRITICAL: Signal {signal_name} received !!!")
+        print(f"!!! Executing emergency hardware shutdown !!!")
+        print(f"{'!'*70}\n")
+
+        try:
+            # First attempt: Use safety_stop (turns off laser, centers galvos)
+            self.safety_stop()
+            print("✓ Emergency shutdown completed via safety_stop()")
+        except Exception as e:
+            print(f"✗ safety_stop() failed: {e}")
+            print("Attempting direct hardware shutdown...")
+
+            # Second attempt: Direct DAQ writes
+            try:
+                if self._laser_task:
+                    self._laser_task.write(0.0)
+                    print("✓ Laser turned OFF (direct write)")
+
+                if self._galvo_task:
+                    self._galvo_task.write([0.0, 0.0])
+                    print("✓ Galvos centered (direct write)")
+
+                print("✓ Emergency hardware reset completed")
+            except Exception as e2:
+                print(f"✗ CRITICAL: Direct hardware shutdown failed: {e2}")
+                print("!!! WARNING: Hardware may not be in safe state !!!")
+
+        print("\nExiting due to signal...")
+        print("="*70)
+        sys.exit(0)
+
+    def _install_signal_handlers(self):
+        """
+        Install signal handlers for emergency shutdown.
+
+        Called automatically during __init__() after hardware is initialized.
+        Saves original handlers so they can be restored on close().
+        """
+        if self._signal_handlers_installed:
+            return
+
+        try:
+            print("[GalvoController] Installing emergency shutdown signal handlers...")
+            self._original_sigint = signal.signal(signal.SIGINT, self._signal_handler)
+            self._original_sigterm = signal.signal(signal.SIGTERM, self._signal_handler)
+            self._original_sighup = signal.signal(signal.SIGHUP, self._signal_handler)
+            self._signal_handlers_installed = True
+            print("[GalvoController] ✓ Signal handlers active (SIGINT, SIGTERM, SIGHUP)")
+        except Exception as e:
+            print(f"[GalvoController] ⚠ Warning: Could not install signal handlers: {e}")
+
+    def _uninstall_signal_handlers(self):
+        """
+        Restore original signal handlers.
+
+        Called automatically during close() to return signal handling to
+        the state before GalvoController was created.
+        """
+        if not self._signal_handlers_installed:
+            return
+
+        try:
+            if self._original_sigint is not None:
+                signal.signal(signal.SIGINT, self._original_sigint)
+            if self._original_sigterm is not None:
+                signal.signal(signal.SIGTERM, self._original_sigterm)
+            if self._original_sighup is not None:
+                signal.signal(signal.SIGHUP, self._original_sighup)
+            self._signal_handlers_installed = False
+            print("[GalvoController] Signal handlers restored")
+        except Exception as e:
+            print(f"[GalvoController] ⚠ Warning: Could not restore signal handlers: {e}")
+
     def move_to(self, x: float, y: float):
         """
         Move galvo to position (doesn't stimulate).
@@ -476,25 +613,39 @@ class GalvoController:
                   f"X={entry['x']:.3f}V Y={entry['y']:.3f}V Laser={entry['laser']:.3f}V")
     
     def close(self):
-        """Clean up resources."""
+        """
+        Clean up resources and release singleton instance.
+
+        This method:
+        1. Turns off laser and centers galvos
+        2. Closes DAQ tasks
+        3. Uninstalls signal handlers
+        4. Releases singleton so a new instance can be created
+        """
         try:
             self.safety_stop()
         except:
             pass
-        
+
         if self._galvo_task:
             try:
                 self._galvo_task.close()
             except:
                 pass
-        
+
         if self._laser_task:
             try:
                 self._laser_task.close()
             except:
                 pass
-        
-        print("GalvoController closed")
+
+        # Uninstall signal handlers
+        self._uninstall_signal_handlers()
+
+        # Release singleton instance
+        GalvoController._instance = None
+
+        print("GalvoController closed (singleton released)")
     
     def __enter__(self):
         """Context manager support."""
@@ -596,6 +747,18 @@ class GalvoControllerSimulated(GalvoController):
         print("  [SIM] Safety stop: galvos centered, laser off")
     
     def close(self):
-        """Simulated cleanup."""
+        """
+        Simulated cleanup with singleton release.
+
+        Even in simulation mode, properly releases the singleton and
+        uninstalls signal handlers.
+        """
         self.safety_stop()
-        print("GalvoController (SIMULATED) closed")
+
+        # Uninstall signal handlers
+        self._uninstall_signal_handlers()
+
+        # Release singleton instance
+        GalvoController._instance = None
+
+        print("GalvoController (SIMULATED) closed (singleton released)")
