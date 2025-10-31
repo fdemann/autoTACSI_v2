@@ -4,8 +4,8 @@ FileWatcher - Monitors folder for new images and calls callback.
 Key features:
 - Uses watchdog library for efficient file monitoring
 - "Always latest" strategy - processes only newest files, skips backlog
-- Deletes files after callback processes them
-- Tracks seen files to prevent reprocessing
+- Tracks seen files by full path to prevent reprocessing (supports recursive mode)
+- File deletion is handled by callback if needed
 """
 import os
 import time
@@ -55,13 +55,13 @@ class FileWatcher:
         # Mark existing files as seen if skip_existing is True
         if self.skip_existing:
             if self.recursive:
-                # Search recursively for existing files
+                # Search recursively for existing files - track by full path
                 for file in self.folder.rglob(f"*{self.pattern}"):
-                    self._seen_files.add(file.name)
+                    self._seen_files.add(str(file))
             else:
-                # Search only in top-level folder
+                # Search only in top-level folder - track by full path
                 for file in self.folder.glob(f"*{self.pattern}"):
-                    self._seen_files.add(file.name)
+                    self._seen_files.add(str(file))
             print(f"Skipping {len(self._seen_files)} existing files")
         
         # Create event handler
@@ -90,28 +90,29 @@ class FileWatcher:
     def _on_new_file(self, filepath):
         """Called internally when a new file is detected."""
         filepath = Path(filepath)
-        
-        # Check if we've already processed this file
-        if filepath.name in self._seen_files:
+        filepath_str = str(filepath)
+
+        # Check if we've already processed this file (by full path)
+        if filepath_str in self._seen_files:
             return
-        
+
         # Check if it matches our pattern
         if not filepath.name.endswith(self.pattern):
             return
-        
+
         # Wait a moment to ensure file is fully written
         time.sleep(0.1)
-        
+
         # Check file exists and is readable
         if not filepath.exists() or filepath.stat().st_size == 0:
             return
-        
-        # Mark as seen
-        self._seen_files.add(filepath.name)
-        
+
+        # Mark as seen (by full path)
+        self._seen_files.add(filepath_str)
+
         # Call the callback
         try:
-            self.callback(str(filepath))
+            self.callback(filepath_str)
         except Exception as e:
             print(f"Error in callback for {filepath.name}: {e}")
 
