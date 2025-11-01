@@ -6,9 +6,14 @@ Clean, modular implementation for real-time microbot navigation with closed-loop
 
 - **Real-time detection** with 3 detection methods (blob, contour, Hough circle)
 - **File-based workflow** - NIS saves images → Python monitors folder → detects microbots → galvo control
+- **Decoupled detection and stimulation** - Run detection independently, toggle stimulation on/off during experiments
+- **Timer-based stimulation** - Stimulation rate independent of image acquisition rate
 - **Calibration system** - Interactive galvo-to-pixel transformation with 4-point calibration
 - **Safety-enforced galvo control** with strict voltage violation checking
 - **Continuous laser control** - Start/stop methods for sustained laser output (calibration, manual control)
+- **Interactive control** - Toggle stimulation, change parameters, adjust targets during runtime
+- **Multi-bot ready architecture** - Infrastructure for tracking multiple microbots (Phase 2)
+- **Thread-safe state management** - Safe concurrent detection and stimulation
 - **Live visualization** with real-time matplotlib overlay
 - **CSV logging** of detections, voltages, and timestamps
 - **Modular architecture** for easy testing and development
@@ -54,7 +59,7 @@ autoTACSI_v2/
 │
 ├── autoTACSI/                         # Main package
 │   ├── core/                          # Detection & control logic
-│   │   ├── types.py                   # Data structures (Position, Microbot)
+│   │   ├── types.py                   # Data structures (Position, Microbot, TrackedMicrobot)
 │   │   ├── detector.py                # MicrobotDetector (3 detection methods)
 │   │   └── controller.py              # StimulationController
 │   │
@@ -66,9 +71,12 @@ autoTACSI_v2/
 │   │   ├── click_selector.py          # Interactive laser spot selection
 │   │   └── transform.py               # GalvoTransform (voltage↔pixel mapping)
 │   │
-│   ├── live/                          # Real-time control
+│   ├── live/                          # Real-time control (MODULAR ARCHITECTURE)
 │   │   ├── file_watcher.py            # FileWatcher for monitoring NIS folder
-│   │   ├── master_coordinator.py      # MasterCoordinator (detection→control loop)
+│   │   ├── detection_coordinator.py   # DetectionCoordinator (image-driven detection)
+│   │   ├── stimulation_coordinator.py # StimulationCoordinator (timer-based stimulation)
+│   │   ├── master_coordinator.py      # MasterCoordinator (state machine + orchestration)
+│   │   ├── tracker.py                 # MicrobotTracker (multi-bot tracking - Phase 2)
 │   │   └── live_debug_viewer.py       # LiveDebugViewer (real-time visualization)
 │   │
 │   ├── visualization/                 # Visualization tools
@@ -83,7 +91,8 @@ autoTACSI_v2/
     ├── test_live_detection.py         # Live folder monitoring + detection
     ├── test_live_detection_save.py    # Live detection with CSV logging
     ├── test_live_detection_tune.py    # Interactive parameter tuning
-    └── run_live_control.py            # Full live control system
+    ├── run_live_control.py            # Interactive live control (NEW - recommended)
+    └── test_signal_handling.py        # Test hardware safety signal handling
 ```
 
 ## Usage
@@ -151,15 +160,82 @@ Creates:
 - Annotated images with detected microbots highlighted
 - CSV file with timestamps, frame numbers, and detection coordinates
 
-### 5. Full Live Control (With Galvo/Laser Hardware)
+### 5. Interactive Live Control (Recommended)
 
-Run complete closed-loop control with detection → galvo stimulation:
+Run the new modular control system with interactive commands:
 
 ```bash
-python scripts/run_live_control.py
+# With real hardware
+python scripts/run_live_control.py \
+    --folder /path/to/nis/output \
+    --calibration calibration.json
+
+# With simulated hardware (for testing)
+python scripts/run_live_control.py \
+    --folder /path/to/test/images \
+    --simulated
 ```
 
-**Note**: Requires NI-DAQ hardware and proper galvo/laser setup. Uses hardware simulation mode if NI-DAQ not detected.
+**Interactive Commands:**
+- `s` - Toggle stimulation on/off
+- `i` - Change stimulation interval
+- `t` - Change target position
+- `q` - Quit cleanly
+
+**Key Features:**
+- Start detection immediately, enable stimulation when ready
+- Toggle stimulation on/off during experiment without restarting
+- Change stimulation rate independently of image acquisition rate
+- Safe shutdown with signal handling
+
+**Configuration Options:**
+```bash
+# Detection parameters
+--method {blob,contour,hough}  # Detection algorithm
+--min-radius 15                # Min bot radius (pixels)
+--max-radius 50                # Max bot radius (pixels)
+
+# Stimulation parameters
+--stim-interval 2.0            # Stimulate every N seconds
+--stim-duration 100            # Laser pulse duration (ms)
+--auto-start-stim              # Auto-enable stimulation on startup
+
+# Target
+--target-x 512.0               # Target X position (pixels)
+--target-y 512.0               # Target Y position (pixels)
+
+# Files
+--pattern "*.tif"              # File pattern to watch
+--keep-images                  # Don't delete images after processing
+--log-folder /path/to/logs     # Save detection/stimulation logs
+```
+
+**Example Session:**
+```
+$ python scripts/run_live_control.py --folder /data/nis --calibration calibration.json
+
+✓ Calibration loaded
+✓ Detector created
+✓ Master coordinator created
+✓ Detection started
+
+Enter command (s/i/t/q): s
+✓ Stimulation started
+
+Current state:
+  Detection: RUNNING
+  Stimulation: RUNNING
+  Tracked bots: 1
+  Frames processed: 42
+  Stimulations delivered: 5
+
+Enter command (s/i/t/q): i
+Enter new interval (seconds): 5.0
+✓ Interval changed to 5.0s
+
+Enter command (s/i/t/q): s
+✓ Stimulation stopped
+```
 
 ## Development Workflow
 
@@ -287,17 +363,304 @@ except VoltageViolationError as e:
 
 ## Architecture
 
-The system follows a modular pipeline:
+### Overview
+
+AutoTACSI v2 uses a **modular, decoupled architecture** that separates detection from stimulation. This design enables flexible experimental control and easy testing.
+
+### Architectural Principles
+
+1. **Separation of Concerns** - Each component has a single, well-defined responsibility
+2. **Decoupled Timing** - Detection and stimulation operate at independent rates
+3. **State Machine Control** - MasterCoordinator manages transitions and validates operations
+4. **Thread Safety** - Safe concurrent access to shared state
+5. **Future-Ready** - Infrastructure supports multi-bot tracking (Phase 2)
+
+### Component Hierarchy
 
 ```
-Image Acquisition → Detection → Control Calculation → Galvo Execution
-       ↓                ↓              ↓                    ↓
-   FileWatcher    MicrobotDetector  Controller      GalvoController
-                                                           ↓
-                                                    Safety Checks
+┌──────────────────────────────────────────────────────────┐
+│  Script (run_live_control.py)                            │
+│  - Lightweight entry point                               │
+│  - Parse args, create components, start system           │
+└────────────────────┬─────────────────────────────────────┘
+                     │
+┌────────────────────▼─────────────────────────────────────┐
+│  MasterCoordinator (State Machine + Orchestration)       │
+│  ┌──────────────────────────────────────────────────┐    │
+│  │ State:                                           │    │
+│  │  - tracked_bots: List[TrackedMicrobot]          │    │
+│  │  - current_image: np.ndarray                     │    │
+│  │  - detection_running: bool                       │    │
+│  │  - stimulation_running: bool                     │    │
+│  └──────────────────────────────────────────────────┘    │
+│                                                           │
+│  Public API:                                              │
+│  - start_detection(folder) / stop_detection()            │
+│  - start_stimulation() / stop_stimulation()              │
+│  - set_target() / set_stim_interval()                    │
+│  - get_state() / get_tracked_bots()                      │
+└───────┬──────────────────────────────┬───────────────────┘
+        │                              │
+┌───────▼────────────────┐   ┌─────────▼─────────────────┐
+│ DetectionCoordinator   │   │ StimulationCoordinator    │
+│ (Image-Driven)         │   │ (Timer-Driven)            │
+├────────────────────────┤   ├───────────────────────────┤
+│ - FileWatcher          │   │ - Threading.Timer         │
+│ - On new image:        │   │ - Every N seconds:        │
+│   1. Load image        │   │   1. Get tracked bots     │
+│   2. Detect bots       │   │   2. Read stim voltages   │
+│   3. Calculate stim    │   │   3. Actuate galvo        │
+│   4. Update Master     │   │                           │
+└───────┬────────────────┘   └───────┬───────────────────┘
+        │                            │
+┌───────▼────────────────────────────▼───────────────────┐
+│  Base Layer (Pure Functions/Hardware)                  │
+│  - MicrobotDetector                                    │
+│  - StimulationController                               │
+│  - GalvoController (with safety enforcement)           │
+│  - GalvoTransform (calibration)                        │
+│  - FileWatcher                                         │
+└────────────────────────────────────────────────────────┘
 ```
 
-The `MasterCoordinator` orchestrates this pipeline for live control.
+### Key Architectural Changes (v2 Refactoring)
+
+#### Old Architecture (Tight Coupling)
+```python
+# Single MasterCoordinator did everything
+def on_new_image(image_path):
+    image = load(image_path)
+    bots = detect(image)
+    stim_point = calculate(bots[0])
+    voltage = pixel_to_voltage(stim_point)
+    galvo.stimulate(voltage)  # ← ALWAYS stimulates!
+```
+
+**Problems:**
+- ❌ No way to run detection without stimulation
+- ❌ Stimulation rate tied to image arrival rate
+- ❌ Can't toggle stimulation on/off during experiment
+- ❌ Hard to test detection independently
+- ❌ Single-threaded, blocking
+
+#### New Architecture (Decoupled)
+
+```python
+# DetectionCoordinator (runs when image arrives)
+def on_new_image(image_path):
+    image = load(image_path)
+    bots = detect(image)
+    for bot in bots:
+        bot.stimulation_voltage = calculate_and_convert(bot)
+    master.update_state(bots, image)  # Just update state!
+
+# StimulationCoordinator (runs every 2 seconds, independent)
+def stim_loop():
+    while enabled:
+        bots = master.get_tracked_bots()
+        for bot in bots:
+            if bot.stimulation_voltage:
+                galvo.stimulate(bot.stimulation_voltage)
+        time.sleep(interval)  # Fixed rate!
+```
+
+**Benefits:**
+- ✅ Detection and stimulation fully decoupled
+- ✅ Can run detection without stimulation (testing)
+- ✅ Toggle stimulation on/off anytime
+- ✅ Independent rates (images at variable fps, stim at fixed 2s)
+- ✅ Thread-safe concurrent operation
+
+### Data Flow
+
+```
+┌─────────────────┐
+│  NIS Camera     │
+│  Saves Image    │
+└────────┬────────┘
+         │
+         ▼
+┌─────────────────┐      ┌──────────────────────┐
+│  FileWatcher    │─────▶│ DetectionCoordinator │
+│  Detects File   │      │                      │
+└─────────────────┘      │ 1. Load image        │
+                         │ 2. Detect bots       │
+                         │ 3. Calculate stim    │
+                         │ 4. Convert to volts  │
+                         └──────────┬───────────┘
+                                    │
+                                    ▼
+                         ┌──────────────────────┐
+                         │ MasterCoordinator    │
+                         │                      │
+                         │ State:               │
+                         │  tracked_bots ─┐     │
+                         │  stim_voltages │     │
+                         └────────────────┼─────┘
+                                          │
+                         ┌────────────────┘
+                         │
+                         ▼
+              ┌──────────────────────────┐
+              │ StimulationCoordinator   │
+              │                          │
+              │ Timer (every 2s):        │
+              │  1. Read voltages        │
+              │  2. Actuate galvo        │
+              └──────────┬───────────────┘
+                         │
+                         ▼
+              ┌──────────────────────────┐
+              │  GalvoController         │
+              │  - Move galvo            │
+              │  - Fire laser            │
+              │  - Safety checks         │
+              └──────────────────────────┘
+```
+
+### Component Details
+
+#### MasterCoordinator
+**Role:** State machine and orchestration
+
+**Responsibilities:**
+- Holds current system state (bots, images, flags)
+- Owns sub-coordinators (detection, stimulation)
+- Validates state transitions
+- Provides thread-safe state access
+- Enforces rules (e.g., can't stimulate without detection)
+
+**API:**
+```python
+coordinator = MasterCoordinator(detector, controller, galvo, calibration, target)
+
+# Control
+coordinator.start_detection(folder="/path/to/watch")
+coordinator.start_stimulation()
+coordinator.stop_stimulation()
+coordinator.stop_detection()
+
+# Configuration
+coordinator.set_target(Position(x, y))
+coordinator.set_stim_interval(2.0)
+
+# State access
+state = coordinator.get_state()
+bots = coordinator.get_tracked_bots()
+```
+
+#### DetectionCoordinator
+**Role:** Image-driven detection pipeline
+
+**Responsibilities:**
+- Monitor folder via FileWatcher
+- Detect microbots in each new image
+- Calculate stimulation points (pixels)
+- Convert to galvo voltages (via calibration)
+- Update MasterCoordinator state
+- **Does NOT stimulate** (that's StimulationCoordinator's job)
+
+**Phase 1:** Takes first detection only (single-bot mode)
+**Phase 2:** Will use MicrobotTracker for multi-bot tracking
+
+#### StimulationCoordinator
+**Role:** Timer-driven stimulation
+
+**Responsibilities:**
+- Run independent timer loop (configurable interval)
+- Read current stimulation voltages from MasterCoordinator
+- Actuate galvo/laser when enabled
+- Support multiple modes (single bot, sequential, etc.)
+
+**Key Feature:** Completely decoupled from image arrival rate!
+
+#### TrackedMicrobot
+**Role:** Stateful microbot object
+
+```python
+class TrackedMicrobot:
+    id: int                      # Unique identifier
+    position: Position           # Current position
+    target: Position             # Target position
+    stimulation_point: tuple     # Where to fire laser (pixels)
+    stimulation_voltage: tuple   # Galvo voltage (vx, vy)
+    enabled_for_stimulation: bool
+```
+
+**Phase 1:** Simple wrapper around detection results
+**Phase 2:** Will track history, velocity, trajectory
+
+### Rationale
+
+#### Why Decouple Detection and Stimulation?
+
+**Problem:** In biological experiments, you may want to:
+1. Start detection to verify bot visibility
+2. Tune detection parameters without stimulating
+3. Change stimulation rate without restarting detection
+4. Pause stimulation while continuing to track
+5. Stimulate at fixed rate regardless of camera fps
+
+**Solution:** Separate coordinators with independent control
+
+#### Why Timer-Based Stimulation?
+
+**Problem:** Image acquisition rate is variable and often faster than desired stimulation rate.
+
+**Example:**
+- Camera: 10 fps (image every 100ms)
+- Desired stimulation: Every 2 seconds
+- Old architecture: Would stimulate 10x per second!
+
+**Solution:** StimulationCoordinator runs on independent timer
+
+#### Why State Machine?
+
+**Problem:** Need to prevent invalid operations:
+- Can't stimulate without detection running
+- Can't start detection twice
+- Need clean shutdown sequence
+
+**Solution:** MasterCoordinator validates all state transitions
+
+### Thread Safety
+
+The architecture uses multiple threads:
+- **FileWatcher thread** → DetectionCoordinator callback
+- **Timer thread** → StimulationCoordinator loop
+- **Main thread** → User interaction
+
+**Protection:** MasterCoordinator uses `threading.Lock` for all state access
+
+```python
+with self.state_lock:
+    self.tracked_bots = new_bots
+    self.current_image = new_image
+```
+
+### Future: Multi-Bot Tracking (Phase 2)
+
+The architecture is ready for multi-bot tracking:
+
+**Current (Phase 1):**
+```python
+# DetectionCoordinator just takes first detection
+if detections:
+    bot = TrackedMicrobot(id=1, detection=detections[0])
+    return [bot]
+```
+
+**Future (Phase 2):**
+```python
+# Add tracker in __init__
+self.tracker = MicrobotTracker()
+
+# Use tracker in on_new_image
+tracked_bots = self.tracker.update(detections)  # Frame-to-frame association
+return tracked_bots  # Multiple bots with persistent IDs
+```
+
+**No other code changes needed!** The rest of the architecture already supports `List[TrackedMicrobot]`.
 
 ## Image Format Support
 
@@ -311,15 +674,31 @@ The system handles multiple image formats automatically:
 
 ## Known Limitations
 
-- **Single microbot tracking** - Currently targets only the first detected microbot
+- **Phase 1 implementation** - Currently in single-bot mode (first detected bot only)
+  - Multi-bot tracking infrastructure is in place (Phase 2)
+  - Only need to implement `MicrobotTracker` to enable multi-bot support
 - **No trajectory prediction** - Stimulation is reactive, not predictive
-- **Config files not yet created** - Configuration is done in code (except calibration which uses JSON)
+- **Config files not yet created** - Configuration is done via command-line args (except calibration which uses JSON)
+- **Limited viewer** - Current matplotlib viewer is basic; Qt-based viewer planned for better real-time performance
 
 ## Future Enhancements
 
-- Multi-microbot tracking and selection
+### Phase 2 (Multi-Bot Tracking)
+- Implement `MicrobotTracker` for frame-to-frame bot association
+- Per-bot target assignment and control
+- Position history and velocity estimation
+- Sequential and parallel multi-bot stimulation
+
+### Viewer Improvements
+- Qt-based live viewer (PySide6) for better performance
+- Side-by-side fluorescence/brightfield display
+- Real-time overlay of detections and stimulation points
+- Interactive target selection via mouse clicks
+
+### Advanced Features
 - Trajectory prediction and path planning
-- YAML-based configuration files for detection and control parameters
-- Real-time performance metrics and logging improvements
+- YAML-based configuration files
+- Real-time performance metrics dashboard
 - Automated testing suite
-- Advanced calibration validation and refinement tools
+- Advanced calibration validation tools
+- Integration with Micro-Manager for stage control
