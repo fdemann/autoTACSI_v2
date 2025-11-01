@@ -1,41 +1,83 @@
 """
-MasterCoordinator - Orchestrates detection, calculation, and stimulation.
+MasterCoordinator - Central state machine and orchestration.
 
-Key features:
-- Loads image and deletes file immediately after loading
-- Detects bots, calculates stimulation point, converts to voltage
-- Triggers hardware stimulation
-- Logs all actions
-- Robust error handling
+Responsibilities:
+- Holds current system state (tracked bots, current image, etc.)
+- Owns and orchestrates sub-coordinators (detection, stimulation)
+- Validates state transitions (e.g., can't stimulate without detection)
+- Provides public API for control
+- Thread-safe state updates
+
+NOTE: Old MasterCoordinator is now split into:
+  - DetectionCoordinator (image monitoring + detection)
+  - StimulationCoordinator (timer-based stimulation)
+  - MasterCoordinator (state machine + orchestration)
 """
-import os
-import time
+import threading
+from typing import List, Optional
 from pathlib import Path
-from datetime import datetime
 import numpy as np
-from PIL import Image
-from autoTACSI.utils.image_io import load_image_with_cleanup
+from datetime import datetime
+
+from autoTACSI.core import (
+    MicrobotDetector,
+    StimulationController,
+    Position,
+    TrackedMicrobot
+)
+from autoTACSI.hardware import GalvoController
+from autoTACSI.calibration import GalvoTransform
+from autoTACSI.live.detection_coordinator import DetectionCoordinator
+from autoTACSI.live.stimulation_coordinator import StimulationCoordinator
 
 
 class MasterCoordinator:
-    """Coordinates detection, calculation, and stimulation."""
-    
-    def __init__(self, detector, controller, galvo, calibration, target,
-                 log_folder=None, enable_logging=True, delete_images_after_use=True):
+    """
+    Master coordinator - orchestrates detection and stimulation.
+
+    Architecture:
+    - DetectionCoordinator: Monitors images, detects bots, calculates stim points
+    - StimulationCoordinator: Timer-based stimulation
+    - MasterCoordinator: State machine, holds current results
+
+    Key features:
+    - Decoupled detection and stimulation
+    - Thread-safe state updates
+    - Validation of state transitions
+    - Public API for control
+    """
+
+    def __init__(
+        self,
+        detector: MicrobotDetector,
+        controller: StimulationController,
+        galvo: GalvoController,
+        calibration: GalvoTransform,
+        target: Position,
+        log_folder: Optional[str] = None,
+        enable_logging: bool = True,
+        delete_images_after_use: bool = True,
+        stim_interval: float = 2.0,
+        stim_duration: int = 100,
+        stim_mode: str = 'single'
+    ):
         """
-        Initialize the master coordinator.
+        Initialize master coordinator.
 
         Args:
             detector: MicrobotDetector instance
             controller: StimulationController instance
             galvo: GalvoController instance
-            calibration: Calibration instance (pixel <-> voltage conversion)
-            target: Target position (Position object with x, y)
-            log_folder: Where to save logs (default: None = don't save)
-            enable_logging: Whether to print log messages (default: True)
-            delete_images_after_use: If True, delete images after loading (default: True)
-                                    Set to False for debugging to preserve images
+            calibration: GalvoTransform for pixel↔voltage conversion
+            target: Target position for microbots
+            log_folder: Where to save logs (optional)
+            enable_logging: Whether to print log messages
+            delete_images_after_use: If True, delete images after loading
+            stim_interval: Stimulation interval in seconds (default: 2.0)
+            stim_duration: Laser pulse duration in ms (default: 100)
+            stim_mode: 'single' or 'sequential' (default: 'single')
         """
+        # Components (for creating sub-coordinators)
         self.detector = detector
         self.controller = controller
         self.galvo = galvo
@@ -45,137 +87,268 @@ class MasterCoordinator:
         self.enable_logging = enable_logging
         self.delete_images_after_use = delete_images_after_use
 
-        # State
-        self.running = False
-        self.frame_count = 0
-        self.last_stimulation_time = None
+        # Current state (shared between threads)
+        self.state_lock = threading.Lock()
+        self.tracked_bots = []  # List[TrackedMicrobot]
+        self.current_image = None  # Latest image (for viewer)
 
-        # Create log folder if needed
+        # State flags
+        self.detection_running = False
+        self.stimulation_running = False
+
+        # Sub-coordinators (created but not started)
+        self.detection_coord = DetectionCoordinator(
+            detector=detector,
+            controller=controller,
+            calibration=calibration,
+            target=target,
+            update_callback=self._on_detection_update,
+            delete_images_after_use=delete_images_after_use
+        )
+
+        self.stim_coord = StimulationCoordinator(
+            galvo=galvo,
+            get_bots_callback=self._get_tracked_bots,
+            interval=stim_interval,
+            duration=stim_duration,
+            mode=stim_mode
+        )
+
+        # Logging
         if self.log_folder:
             self.log_folder.mkdir(parents=True, exist_ok=True)
-    
-    def on_new_image(self, image_path):
+
+    # ==================== Public API ====================
+
+    def start_detection(self, folder: str, pattern: str = "*.tif"):
         """
-        Called when file watcher detects new image.
-        This is the main control loop entry point.
-        
-        Args:
-            image_path: Path to the new image file
-        """
-        if not self.running:
-            return
-        
-        self.frame_count += 1
-        start_time = time.time()
-        
-        try:
-            # 1. Load image (and delete file immediately after)
-            image = self._load_and_delete_image(image_path)
-            if image is None:
-                return
-            
-            # 2. Detect bots
-            microbots = self.detector.detect(image)
-            
-            if not microbots:
-                self._log(f"Frame {self.frame_count}: No bots detected")
-                return
-            
-            # 3. Use first bot for now (later: could select closest to target)
-            bot = microbots[0]
-            bot_pos = (bot.center.x, bot.center.y)
-            
-            # 4. Calculate where to stimulate (pixel coordinates)
-            stim_pixel = self.controller.calculate_stimulation_point(
-                bot, self.target
-            )
-            
-            if stim_pixel is None:
-                self._log(f"Frame {self.frame_count}: Bot at target, no stimulation needed")
-                return
-            
-            # 5. Convert pixels to galvo voltages
-            voltage = self.calibration.pixel_to_voltage(stim_pixel)
-            
-            # 6. Stimulate!
-            self.galvo.stimulate(voltage, duration=100)  # 100ms pulse
-            self.last_stimulation_time = time.time()
-            
-            # 7. Log success
-            elapsed = (time.time() - start_time) * 1000  # ms
-            self._log(
-                f"Frame {self.frame_count}: Bot at {bot_pos} → "
-                f"Stim at {stim_pixel} ({voltage[0]:.3f}V, {voltage[1]:.3f}V) "
-                f"[{elapsed:.1f}ms]"
-            )
-            
-            # 8. Save detailed log if folder specified
-            if self.log_folder:
-                self._save_log_entry(bot_pos, stim_pixel, voltage, elapsed)
-        
-        except Exception as e:
-            self._log(f"Frame {self.frame_count}: ERROR - {e}")
-    
-    def _load_and_delete_image(self, image_path):
-        """
-        Load image and optionally delete the file.
+        Start image monitoring and detection.
 
         Args:
-            image_path: Path to image file
+            folder: Folder to monitor for new images
+            pattern: File pattern to watch (default: *.tif)
+        """
+        with self.state_lock:
+            if self.detection_running:
+                self._log("Detection already running")
+                return
+
+            self.detection_coord.start(folder, pattern)
+            self.detection_running = True
+            self._log(f"Started detection on folder: {folder}")
+
+    def stop_detection(self):
+        """Stop image monitoring and detection."""
+        with self.state_lock:
+            if not self.detection_running:
+                self._log("Detection not running")
+                return
+
+            # Stop stimulation first if running
+            if self.stimulation_running:
+                self._log("Stopping stimulation before stopping detection")
+                self._stop_stimulation_unsafe()
+
+            self.detection_coord.stop()
+            self.detection_running = False
+            self._log("Stopped detection")
+
+    def start_stimulation(self):
+        """Start periodic stimulation."""
+        with self.state_lock:
+            if not self.detection_running:
+                raise ValueError("Cannot start stimulation: detection not running")
+
+            if self.stimulation_running:
+                self._log("Stimulation already running")
+                return
+
+            self.stim_coord.start()
+            self.stimulation_running = True
+            self._log("Started stimulation")
+
+    def stop_stimulation(self):
+        """Stop periodic stimulation."""
+        with self.state_lock:
+            self._stop_stimulation_unsafe()
+
+    def _stop_stimulation_unsafe(self):
+        """Stop stimulation (call with lock held)."""
+        if not self.stimulation_running:
+            self._log("Stimulation not running")
+            return
+
+        self.stim_coord.stop()
+        self.stimulation_running = False
+        self._log("Stopped stimulation")
+
+    def shutdown(self):
+        """Shutdown everything cleanly."""
+        self._log("Shutting down MasterCoordinator...")
+
+        # Stop stimulation first
+        if self.stimulation_running:
+            self.stop_stimulation()
+
+        # Stop detection
+        if self.detection_running:
+            self.stop_detection()
+
+        # Safety stop galvo
+        self.galvo.safety_stop()
+        self._log("Shutdown complete")
+
+    # ==================== State Access ====================
+
+    def get_tracked_bots(self) -> List[TrackedMicrobot]:
+        """
+        Get current tracked bots (thread-safe).
 
         Returns:
-            numpy array or None if loading failed
+            List of currently tracked microbots
         """
-        return load_image_with_cleanup(image_path, delete_after=self.delete_images_after_use)
-    
-    def _log(self, message):
+        with self.state_lock:
+            return self.tracked_bots.copy()
+
+    def get_current_image(self) -> Optional[np.ndarray]:
+        """
+        Get current image (thread-safe).
+
+        Returns:
+            Current image or None
+        """
+        with self.state_lock:
+            return self.current_image
+
+    def get_state(self) -> dict:
+        """
+        Get current system state.
+
+        Returns:
+            Dictionary with current state
+        """
+        with self.state_lock:
+            detection_stats = self.detection_coord.get_stats()
+            stim_stats = self.stim_coord.get_stats()
+
+            return {
+                'detection_running': self.detection_running,
+                'stimulation_running': self.stimulation_running,
+                'num_tracked_bots': len(self.tracked_bots),
+                'detection_stats': detection_stats,
+                'stim_stats': stim_stats
+            }
+
+    # ==================== Configuration ====================
+
+    def set_target(self, target: Position):
+        """
+        Update target position.
+
+        Args:
+            target: New target position
+        """
+        with self.state_lock:
+            self.target = target
+            self.detection_coord.target = target
+            self._log(f"Updated target to ({target.x}, {target.y})")
+
+    def set_stim_interval(self, interval: float):
+        """
+        Update stimulation interval.
+
+        Args:
+            interval: New interval in seconds
+        """
+        self.stim_coord.set_interval(interval)
+        self._log(f"Updated stim interval to {interval}s")
+
+    def set_stim_mode(self, mode: str):
+        """
+        Update stimulation mode.
+
+        Args:
+            mode: 'single' or 'sequential'
+        """
+        self.stim_coord.set_mode(mode)
+        self._log(f"Updated stim mode to {mode}")
+
+    # ==================== Callbacks (from sub-coordinators) ====================
+
+    def _on_detection_update(self, tracked_bots: List[TrackedMicrobot], image: Optional[np.ndarray]):
+        """
+        Called by DetectionCoordinator when new detection results available.
+
+        Args:
+            tracked_bots: List of tracked microbots
+            image: Current image
+        """
+        with self.state_lock:
+            self.tracked_bots = tracked_bots
+            self.current_image = image
+
+            # Log detection results
+            if tracked_bots:
+                for bot in tracked_bots:
+                    self._log(
+                        f"Frame {self.detection_coord.frame_count}: "
+                        f"Bot {bot.id} at ({bot.position.x:.1f}, {bot.position.y:.1f}), "
+                        f"stim_voltage={bot.stimulation_voltage}"
+                    )
+            else:
+                self._log(f"Frame {self.detection_coord.frame_count}: No bots detected")
+
+            # Optional: Save to log file
+            if self.log_folder:
+                self._save_log_entry(tracked_bots)
+
+    def _get_tracked_bots(self) -> List[TrackedMicrobot]:
+        """
+        Called by StimulationCoordinator to get current tracked bots.
+
+        Returns:
+            List of tracked microbots
+        """
+        with self.state_lock:
+            return self.tracked_bots.copy()
+
+    # ==================== Logging ====================
+
+    def _log(self, message: str):
         """Print log message if logging enabled."""
         if self.enable_logging:
             timestamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-            print(f"[{timestamp}] {message}")
-    
-    def _save_log_entry(self, bot_pos, stim_pixel, voltage, elapsed_ms):
-        """Save detailed log entry to file."""
+            print(f"[{timestamp}] MasterCoordinator: {message}")
+
+    def _save_log_entry(self, tracked_bots: List[TrackedMicrobot]):
+        """Save detection results to log file."""
+        if not self.log_folder:
+            return
+
         try:
-            log_file = self.log_folder / "stimulation_log.csv"
-            
+            log_file = self.log_folder / "detection_log.csv"
+
             # Create header if file doesn't exist
             if not log_file.exists():
                 with open(log_file, 'w') as f:
-                    f.write("timestamp,frame,bot_x,bot_y,stim_x,stim_y,voltage_x,voltage_y,elapsed_ms\n")
-            
-            # Append entry
+                    f.write("timestamp,frame,bot_id,pos_x,pos_y,target_x,target_y,"
+                           "stim_pixel_x,stim_pixel_y,stim_voltage_x,stim_voltage_y\n")
+
+            # Append entries for each bot
             with open(log_file, 'a') as f:
                 timestamp = datetime.now().isoformat()
-                f.write(f"{timestamp},{self.frame_count},{bot_pos[0]},{bot_pos[1]},"
-                       f"{stim_pixel[0]},{stim_pixel[1]},{voltage[0]:.4f},{voltage[1]:.4f},"
-                       f"{elapsed_ms:.2f}\n")
-        
+                frame = self.detection_coord.frame_count
+
+                for bot in tracked_bots:
+                    target_x = bot.target.x if bot.target else ""
+                    target_y = bot.target.y if bot.target else ""
+                    stim_px = bot.stimulation_point[0] if bot.stimulation_point else ""
+                    stim_py = bot.stimulation_point[1] if bot.stimulation_point else ""
+                    stim_vx = f"{bot.stimulation_voltage[0]:.4f}" if bot.stimulation_voltage else ""
+                    stim_vy = f"{bot.stimulation_voltage[1]:.4f}" if bot.stimulation_voltage else ""
+
+                    f.write(f"{timestamp},{frame},{bot.id},{bot.position.x:.2f},{bot.position.y:.2f},"
+                           f"{target_x},{target_y},{stim_px},{stim_py},{stim_vx},{stim_vy}\n")
+
         except Exception as e:
             self._log(f"Error saving log entry: {e}")
-    
-    def start(self):
-        """Start the control loop."""
-        if self.running:
-            return
-        
-        self.running = True
-        self.frame_count = 0
-        self._log("MasterCoordinator started")
-    
-    def stop(self):
-        """Stop the control loop."""
-        if not self.running:
-            return
-        
-        self.running = False
-        self.galvo.safety_stop()
-        self._log(f"MasterCoordinator stopped (processed {self.frame_count} frames)")
-    
-    def get_stats(self):
-        """Get current statistics."""
-        return {
-            'frame_count': self.frame_count,
-            'running': self.running,
-            'last_stimulation': self.last_stimulation_time
-        }

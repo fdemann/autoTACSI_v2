@@ -3,11 +3,17 @@
 
 from .file_watcher import FileWatcher
 from .master_coordinator import MasterCoordinator
+from .detection_coordinator import DetectionCoordinator
+from .stimulation_coordinator import StimulationCoordinator
+from .tracker import MicrobotTracker
 from .live_debug_viewer import LiveDebugViewer, MasterCoordinatorWithViewer
 
 __all__ = [
     'FileWatcher',
     'MasterCoordinator',
+    'DetectionCoordinator',
+    'StimulationCoordinator',
+    'MicrobotTracker',
     'LiveDebugViewer',
     'MasterCoordinatorWithViewer',
 ]
