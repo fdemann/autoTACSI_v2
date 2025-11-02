@@ -6,6 +6,7 @@ from .master_coordinator import MasterCoordinator
 from .detection_coordinator import DetectionCoordinator
 from .stimulation_coordinator import StimulationCoordinator
 from .tracker import MicrobotTracker
+from .image_pair_buffer import ImagePairBuffer
 from .live_debug_viewer import LiveDebugViewer, MasterCoordinatorWithViewer
 
 __all__ = [
@@ -14,6 +15,7 @@ __all__ = [
     'DetectionCoordinator',
     'StimulationCoordinator',
     'MicrobotTracker',
+    'ImagePairBuffer',
     'LiveDebugViewer',
     'MasterCoordinatorWithViewer',
 ]

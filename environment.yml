@@ -21,6 +21,7 @@ dependencies:
   - tifffile>=2021.0.0
   - pillow>=8.0.0  # For image loading (PIL)
   - watchdog>=2.1.0  # For file watching
+  - pyside6>=6.0.0  # For Qt-based GUI/viewer
 
   # Development tools (optional - comment out if not needed)
   - pytest>=6.2.0
