@@ -17,7 +17,8 @@ from pathlib import Path
 try:
     from PySide6.QtWidgets import (
         QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-        QLabel, QCheckBox, QStatusBar, QGroupBox
+        QLabel, QCheckBox, QStatusBar, QGroupBox, QSlider,
+        QComboBox, QFormLayout
     )
     from PySide6.QtCore import Qt, Signal, QTimer
     from PySide6.QtGui import QImage, QPixmap, QPainter, QPen, QColor
@@ -42,21 +43,41 @@ class LiveImageViewer(QMainWindow):
     - Threshold image (optional, for tuning) - shows binary threshold
     """
 
-    # Qt signal for thread-safe updates
+    # Qt signal for thread-safe image updates
     # Args: fluor_img, bf_img, threshold_img, tracked_bots, target
     update_signal = Signal(np.ndarray, np.ndarray, object, list, object)
+
+    # Qt signals for parameter changes (emitted when user adjusts sliders)
+    # These are the viewer's OUTPUT - connect them to detector methods
+    method_changed = Signal(str)  # Detection method ('blob', 'contour', 'hough')
+    min_radius_changed = Signal(int)  # Minimum microbot radius (pixels)
+    max_radius_changed = Signal(int)  # Maximum microbot radius (pixels)
+    threshold_changed = Signal(float)  # Threshold value (0-255, or None for auto)
+    circularity_changed = Signal(float)  # Circularity threshold (0.0-1.0)
 
     def __init__(
         self,
         show_threshold: bool = False,
-        window_title: str = "autoTACSI Live Viewer"
+        show_parameters: bool = False,
+        window_title: str = "autoTACSI Live Viewer",
+        initial_method: str = 'contour',
+        initial_min_radius: int = 15,
+        initial_max_radius: int = 50,
+        initial_threshold: float = 127,
+        initial_circularity: float = 0.5
     ):
         """
         Initialize live viewer.
 
         Args:
             show_threshold: If True, show threshold panel for parameter tuning
+            show_parameters: If True, show parameter control panel with sliders
             window_title: Window title
+            initial_method: Initial detection method
+            initial_min_radius: Initial minimum radius
+            initial_max_radius: Initial maximum radius
+            initial_threshold: Initial threshold value
+            initial_circularity: Initial circularity threshold
         """
         if not PYSIDE6_AVAILABLE:
             raise ImportError(
@@ -69,7 +90,15 @@ class LiveImageViewer(QMainWindow):
 
         # Settings
         self.show_threshold = show_threshold
+        self.show_parameters = show_parameters
         self.window_title = window_title
+
+        # Initial parameter values
+        self.initial_method = initial_method
+        self.initial_min_radius = initial_min_radius
+        self.initial_max_radius = initial_max_radius
+        self.initial_threshold = initial_threshold
+        self.initial_circularity = initial_circularity
 
         # State
         self.overlay_enabled = True
@@ -91,7 +120,7 @@ class LiveImageViewer(QMainWindow):
     def _setup_ui(self):
         """Setup user interface."""
         self.setWindowTitle(self.window_title)
-        self.resize(1600 if self.show_threshold else 1200, 600)
+        self.resize(1600 if self.show_threshold else 1200, 700 if self.show_parameters else 600)
 
         # Central widget
         central = QWidget()
@@ -103,6 +132,11 @@ class LiveImageViewer(QMainWindow):
         # Top controls
         controls = self._create_controls()
         main_layout.addWidget(controls)
+
+        # Parameter control panel (if enabled)
+        if self.show_parameters:
+            param_panel = self._create_parameter_panel()
+            main_layout.addWidget(param_panel)
 
         # Image panels
         images_layout = QHBoxLayout()
@@ -167,6 +201,113 @@ class LiveImageViewer(QMainWindow):
         label._parent_group = group
 
         return label
+
+    def _create_parameter_panel(self) -> QWidget:
+        """Create parameter control panel with sliders."""
+        panel = QGroupBox("Detection Parameters (Live Tuning)")
+        layout = QFormLayout(panel)
+
+        # Detection method selector
+        self.method_combo = QComboBox()
+        self.method_combo.addItems(['blob', 'contour', 'hough'])
+        self.method_combo.setCurrentText(self.initial_method)
+        self.method_combo.currentTextChanged.connect(self._on_method_changed)
+        layout.addRow("Method:", self.method_combo)
+
+        # Min radius slider
+        min_radius_container = QWidget()
+        min_radius_layout = QHBoxLayout(min_radius_container)
+        min_radius_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.min_radius_slider = QSlider(Qt.Horizontal)
+        self.min_radius_slider.setRange(1, 100)
+        self.min_radius_slider.setValue(self.initial_min_radius)
+        self.min_radius_slider.valueChanged.connect(self._on_min_radius_changed)
+
+        self.min_radius_label = QLabel(f"{self.initial_min_radius} px")
+        self.min_radius_label.setMinimumWidth(50)
+
+        min_radius_layout.addWidget(self.min_radius_slider)
+        min_radius_layout.addWidget(self.min_radius_label)
+        layout.addRow("Min Radius:", min_radius_container)
+
+        # Max radius slider
+        max_radius_container = QWidget()
+        max_radius_layout = QHBoxLayout(max_radius_container)
+        max_radius_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.max_radius_slider = QSlider(Qt.Horizontal)
+        self.max_radius_slider.setRange(1, 200)
+        self.max_radius_slider.setValue(self.initial_max_radius)
+        self.max_radius_slider.valueChanged.connect(self._on_max_radius_changed)
+
+        self.max_radius_label = QLabel(f"{self.initial_max_radius} px")
+        self.max_radius_label.setMinimumWidth(50)
+
+        max_radius_layout.addWidget(self.max_radius_slider)
+        max_radius_layout.addWidget(self.max_radius_label)
+        layout.addRow("Max Radius:", max_radius_container)
+
+        # Threshold slider (for contour method)
+        threshold_container = QWidget()
+        threshold_layout = QHBoxLayout(threshold_container)
+        threshold_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.threshold_slider = QSlider(Qt.Horizontal)
+        self.threshold_slider.setRange(0, 255)
+        self.threshold_slider.setValue(int(self.initial_threshold))
+        self.threshold_slider.valueChanged.connect(self._on_threshold_changed)
+
+        self.threshold_value_label = QLabel(f"{int(self.initial_threshold)}")
+        self.threshold_value_label.setMinimumWidth(50)
+
+        threshold_layout.addWidget(self.threshold_slider)
+        threshold_layout.addWidget(self.threshold_value_label)
+        layout.addRow("Threshold:", threshold_container)
+
+        # Circularity slider (for contour method)
+        circularity_container = QWidget()
+        circularity_layout = QHBoxLayout(circularity_container)
+        circularity_layout.setContentsMargins(0, 0, 0, 0)
+
+        self.circularity_slider = QSlider(Qt.Horizontal)
+        self.circularity_slider.setRange(0, 100)  # 0-100 maps to 0.0-1.0
+        self.circularity_slider.setValue(int(self.initial_circularity * 100))
+        self.circularity_slider.valueChanged.connect(self._on_circularity_changed)
+
+        self.circularity_label = QLabel(f"{self.initial_circularity:.2f}")
+        self.circularity_label.setMinimumWidth(50)
+
+        circularity_layout.addWidget(self.circularity_slider)
+        circularity_layout.addWidget(self.circularity_label)
+        layout.addRow("Circularity:", circularity_container)
+
+        return panel
+
+    def _on_method_changed(self, method: str):
+        """Handle detection method change."""
+        self.method_changed.emit(method)
+
+    def _on_min_radius_changed(self, value: int):
+        """Handle min radius slider change."""
+        self.min_radius_label.setText(f"{value} px")
+        self.min_radius_changed.emit(value)
+
+    def _on_max_radius_changed(self, value: int):
+        """Handle max radius slider change."""
+        self.max_radius_label.setText(f"{value} px")
+        self.max_radius_changed.emit(value)
+
+    def _on_threshold_changed(self, value: int):
+        """Handle threshold slider change."""
+        self.threshold_value_label.setText(f"{value}")
+        self.threshold_changed.emit(float(value))
+
+    def _on_circularity_changed(self, value: int):
+        """Handle circularity slider change."""
+        circularity = value / 100.0
+        self.circularity_label.setText(f"{circularity:.2f}")
+        self.circularity_changed.emit(circularity)
 
     def _on_overlay_toggle(self, state):
         """Handle overlay checkbox toggle."""

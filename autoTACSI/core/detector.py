@@ -41,12 +41,12 @@ class MicrobotDetector:
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         else:
             gray = image.copy()
-        
+
         # Convert 16-bit images to 8-bit (common with fluorescence microscopy)
         if gray.dtype == np.uint16:
             # Take upper 8 bits by right-shifting (fast method for 16->8 bit conversion)
             gray = (gray >> 8).astype(np.uint8)
-        
+
         if self.method == 'blob':
             return self._detect_blob(gray)
         elif self.method == 'contour':
@@ -55,6 +55,102 @@ class MicrobotDetector:
             return self._detect_hough(gray)
         else:
             raise ValueError(f"Unknown method: {self.method}")
+
+    # ==================== Parameter Setters (for live tuning) ====================
+
+    def set_method(self, method: str):
+        """
+        Change detection method.
+
+        Args:
+            method: Detection method ('blob', 'contour', or 'hough')
+
+        Raises:
+            ValueError: If method is not recognized
+        """
+        if method not in ['blob', 'contour', 'hough']:
+            raise ValueError(f"Invalid method: {method}. Must be 'blob', 'contour', or 'hough'.")
+
+        old_method = self.method
+        self.method = method
+
+        # If switching to blob, need to create blob detector
+        if method == 'blob' and old_method != 'blob':
+            self._recreate_blob_detector()
+
+    def set_radius_range(self, min_radius: int, max_radius: int):
+        """
+        Update radius range for detection.
+
+        Args:
+            min_radius: Minimum microbot radius in pixels
+            max_radius: Maximum microbot radius in pixels
+
+        Raises:
+            ValueError: If min >= max or values are negative
+        """
+        if min_radius >= max_radius:
+            raise ValueError(f"min_radius ({min_radius}) must be less than max_radius ({max_radius})")
+        if min_radius < 1:
+            raise ValueError(f"min_radius must be positive (got {min_radius})")
+
+        self.min_radius = min_radius
+        self.max_radius = max_radius
+
+        # If using blob method, need to recreate detector with new radii
+        if self.method == 'blob':
+            self._recreate_blob_detector()
+
+    def set_min_radius(self, min_radius: int):
+        """Update minimum radius."""
+        self.set_radius_range(min_radius, self.max_radius)
+
+    def set_max_radius(self, max_radius: int):
+        """Update maximum radius."""
+        self.set_radius_range(self.min_radius, max_radius)
+
+    def set_threshold(self, threshold_value: Optional[float]):
+        """
+        Update threshold value (for contour method).
+
+        Args:
+            threshold_value: Threshold value (0-255), or None for auto (Otsu)
+
+        Raises:
+            ValueError: If threshold is out of range
+        """
+        if threshold_value is not None:
+            if not (0 <= threshold_value <= 255):
+                raise ValueError(f"Threshold must be 0-255 (got {threshold_value})")
+
+        self.threshold_value = threshold_value
+
+    def set_circularity_threshold(self, circularity_threshold: float):
+        """
+        Update circularity threshold (for contour method).
+
+        Args:
+            circularity_threshold: Minimum circularity (0.0-1.0)
+
+        Raises:
+            ValueError: If circularity is out of range
+        """
+        if not (0.0 <= circularity_threshold <= 1.0):
+            raise ValueError(f"Circularity threshold must be 0.0-1.0 (got {circularity_threshold})")
+
+        self.circularity_threshold = circularity_threshold
+
+    def _recreate_blob_detector(self):
+        """Recreate blob detector with current parameters (internal use)."""
+        params = cv2.SimpleBlobDetector_Params()
+        params.filterByArea = True
+        params.minArea = np.pi * self.min_radius**2
+        params.maxArea = np.pi * self.max_radius**2
+        params.filterByCircularity = True
+        params.minCircularity = 0.7
+        params.filterByConvexity = True
+        params.minConvexity = 0.8
+        self.blob_detector = cv2.SimpleBlobDetector_create(params)
     
     def _detect_blob(self, gray: np.ndarray) -> List[Microbot]:
         if np.mean(gray) > 127:
