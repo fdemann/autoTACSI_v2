@@ -59,23 +59,29 @@ Examples:
   # With threshold view (for debugging detection)
   python scripts/run_live_viewer.py --folder /data/nis --show-threshold
 
+  # With stimulation controls
+  python scripts/run_live_viewer.py --folder /data/nis --show-stimulation
+
   # Full setup with all features
-  python scripts/run_live_viewer.py --folder /data/nis --tune-parameters --show-threshold
+  python scripts/run_live_viewer.py --folder /data/nis --tune-parameters --show-threshold --show-stimulation
 
   # Simulated hardware (for testing)
-  python scripts/run_live_viewer.py --folder /data/nis --simulated --tune-parameters
+  python scripts/run_live_viewer.py --folder /data/nis --simulated --tune-parameters --show-stimulation
 
 Controls:
-  Viewer window has buttons for:
-  - Start/Stop Stimulation
-  - Change stimulation interval
-  - Update target position
-
-  Parameter tuning panel (when enabled):
+  Parameter tuning panel (when enabled with --tune-parameters):
   - Detection method dropdown (blob/contour/hough)
   - Min/Max radius sliders
   - Threshold slider (for contour method)
   - Circularity slider (for contour method)
+
+  Stimulation controls (when enabled with --show-stimulation):
+  - Start/Stop Stimulation buttons
+  - Duration spinbox (ms)
+  - Interval spinbox (s)
+  - Laser power spinbox (%)
+  - Mode dropdown (greyed out - future feature)
+  - Target selection: Click "Select Target", then click on fluorescence image
         """
     )
 
@@ -103,6 +109,11 @@ Controls:
         "--show-threshold",
         action="store_true",
         help="Show threshold image panel (for debugging detection)"
+    )
+    parser.add_argument(
+        "--show-stimulation",
+        action="store_true",
+        help="Show stimulation control panel"
     )
 
     # Target
@@ -163,6 +174,12 @@ Controls:
         type=int,
         default=100,
         help="Laser pulse duration in milliseconds (default: 100)"
+    )
+    parser.add_argument(
+        "--stim-power",
+        type=float,
+        default=2.0,
+        help="Laser power as percentage 0-100 (default: 2.0%%)"
     )
     parser.add_argument(
         "--auto-start-stim",
@@ -269,28 +286,36 @@ def main():
     print(f"\n6. Target set to ({target.x}, {target.y})")
 
     # 7. Create viewer
-    print(f"\n7. Creating viewer (tune_parameters={args.tune_parameters}, show_threshold={args.show_threshold})...")
+    print(f"\n7. Creating viewer...")
+    print(f"   - Detection parameters: {args.tune_parameters}")
+    print(f"   - Threshold view: {args.show_threshold}")
+    print(f"   - Stimulation controls: {args.show_stimulation}")
     viewer = LiveImageViewer(
         show_threshold=args.show_threshold,
         show_parameters=args.tune_parameters,
+        show_stimulation=args.show_stimulation,
         window_title="autoTACSI Live Viewer",
         initial_method=args.method,
         initial_min_radius=args.min_radius,
         initial_max_radius=args.max_radius,
         initial_threshold=args.threshold,
-        initial_circularity=args.circularity
+        initial_circularity=args.circularity,
+        initial_stim_duration=args.stim_duration,
+        initial_stim_interval=args.stim_interval,
+        initial_stim_power=args.stim_power,
+        initial_target=(args.target_x, args.target_y)
     )
     print("✓ Viewer created")
 
-    # 8. Wire parameter signals to detector (if parameter tuning enabled)
+    # 8. Wire detection parameter signals (if parameter tuning enabled)
     if args.tune_parameters:
-        print("\n8. Wiring parameter signals to detector...")
+        print("\n8. Wiring detection parameter signals...")
         viewer.method_changed.connect(detector.set_method)
         viewer.min_radius_changed.connect(detector.set_min_radius)
         viewer.max_radius_changed.connect(detector.set_max_radius)
         viewer.threshold_changed.connect(detector.set_threshold)
         viewer.circularity_changed.connect(detector.set_circularity_threshold)
-        print("✓ Parameter signals wired (live tuning enabled)")
+        print("✓ Detection parameter signals wired (live tuning enabled)")
         print("   → Changes in UI will immediately affect detection")
 
     # 9. Create master coordinator
@@ -309,29 +334,46 @@ def main():
         delete_images_after_use=not args.keep_images,
         stim_interval=args.stim_interval,
         stim_duration=args.stim_duration,
+        stim_power_percent=args.stim_power,
         stim_mode='single'
     )
     print("✓ Master coordinator created")
 
-    # 10. Setup signal handlers
+    # 10. Wire stimulation signals (if stimulation controls enabled)
+    if args.show_stimulation:
+        print("\n10. Wiring stimulation control signals...")
+        viewer.start_stim_clicked.connect(coordinator.start_stimulation)
+        viewer.stop_stim_clicked.connect(coordinator.stop_stimulation)
+        viewer.stim_duration_changed.connect(coordinator.set_stim_duration)
+        viewer.stim_interval_changed.connect(coordinator.set_stim_interval)
+        viewer.stim_power_changed.connect(coordinator.set_stim_power)
+        viewer.target_selected.connect(lambda x, y: coordinator.set_target(Position(x, y)))
+        print("✓ Stimulation control signals wired")
+        print("   → UI controls connected to coordinator")
+        print("   → Target selection enabled (click on fluorescence image)")
+
+    # 11. Setup signal handlers
     setup_signal_handlers(app, coordinator)
 
-    # 11. Start detection
-    print(f"\n10. Starting detection on folder: {args.folder}")
+    # 12. Start detection
+    print(f"\n11. Starting detection on folder: {args.folder}")
     coordinator.start_detection(args.folder, pattern=args.pattern)
     print("✓ Detection started")
 
-    # 12. Optionally auto-start stimulation
+    # 13. Optionally auto-start stimulation
     if args.auto_start_stim:
-        print("\n11. Auto-starting stimulation...")
+        print("\n12. Auto-starting stimulation...")
         coordinator.start_stimulation()
         print("✓ Stimulation started")
 
-    # 13. Show viewer and start Qt event loop
+    # 14. Show viewer and start Qt event loop
     print("\n" + "="*70)
     print("System running! Viewer window will appear shortly.")
     if args.tune_parameters:
-        print("Use the parameter panel to adjust detection in real-time.")
+        print("Use the detection parameter panel to adjust detection in real-time.")
+    if args.show_stimulation:
+        print("Use the stimulation controls to start/stop and adjust stimulation.")
+        print("Click 'Select Target' then click on the fluorescence image to set target.")
     print("Close the viewer window to quit.")
     print("="*70 + "\n")
 

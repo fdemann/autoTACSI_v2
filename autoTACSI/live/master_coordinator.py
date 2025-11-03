@@ -60,6 +60,7 @@ class MasterCoordinator:
         stim_interval: float = 2.0,
         stim_duration: int = 100,
         stim_mode: str = 'single',
+        stim_power_percent: float = 2.0,
         viewer = None,
         dual_channel: bool = False,
         provide_threshold: bool = False
@@ -79,6 +80,7 @@ class MasterCoordinator:
             stim_interval: Stimulation interval in seconds (default: 2.0)
             stim_duration: Laser pulse duration in ms (default: 100)
             stim_mode: 'single' or 'sequential' (default: 'single')
+            stim_power_percent: Laser power as percentage 0-100 (default: 2.0%)
             viewer: LiveImageViewer instance (optional)
             dual_channel: If True, expect paired _c1/_c2 images
             provide_threshold: If True, generate threshold image for tuning
@@ -123,7 +125,8 @@ class MasterCoordinator:
             get_bots_callback=self._get_tracked_bots,
             interval=stim_interval,
             duration=stim_duration,
-            mode=stim_mode
+            mode=stim_mode,
+            power_percent=stim_power_percent
         )
 
         # Logging
@@ -274,6 +277,26 @@ class MasterCoordinator:
         """
         self.stim_coord.set_interval(interval)
         self._log(f"Updated stim interval to {interval}s")
+
+    def set_stim_duration(self, duration: int):
+        """
+        Update stimulation duration.
+
+        Args:
+            duration: New duration in milliseconds
+        """
+        self.stim_coord.set_duration(duration)
+        self._log(f"Updated stim duration to {duration}ms")
+
+    def set_stim_power(self, power_percent: float):
+        """
+        Update laser power.
+
+        Args:
+            power_percent: New power as percentage (0-100)
+        """
+        self.stim_coord.set_power_percent(power_percent)
+        self._log(f"Updated stim power to {power_percent:.1f}%")
 
     def set_stim_mode(self, mode: str):
         """

@@ -18,10 +18,10 @@ try:
     from PySide6.QtWidgets import (
         QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
         QLabel, QCheckBox, QStatusBar, QGroupBox, QSlider,
-        QComboBox, QFormLayout
+        QComboBox, QFormLayout, QPushButton, QSpinBox, QDoubleSpinBox
     )
     from PySide6.QtCore import Qt, Signal, QTimer
-    from PySide6.QtGui import QImage, QPixmap, QPainter, QPen, QColor
+    from PySide6.QtGui import QImage, QPixmap, QPainter, QPen, QColor, QCursor
     PYSIDE6_AVAILABLE = True
 except ImportError:
     PYSIDE6_AVAILABLE = False
@@ -31,6 +31,49 @@ except ImportError:
 
 
 from autoTACSI.core import TrackedMicrobot, Position
+
+
+class ClickableLabel(QLabel):
+    """QLabel that emits a signal when clicked, passing image coordinates."""
+
+    clicked = Signal(int, int)  # x, y in image coordinates
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._pixmap = None
+        self._image_rect = None  # Actual rect where image is drawn
+
+    def setPixmap(self, pixmap):
+        """Override to track pixmap and calculate image rect."""
+        self._pixmap = pixmap
+        super().setPixmap(pixmap)
+
+    def mousePressEvent(self, event):
+        """Handle mouse press - convert to image coordinates."""
+        if self._pixmap and not self._pixmap.isNull():
+            # Get click position in widget coordinates
+            click_x = event.pos().x()
+            click_y = event.pos().y()
+
+            # Calculate where the image is actually drawn (centered in label)
+            label_width = self.width()
+            label_height = self.height()
+            pixmap_width = self._pixmap.width()
+            pixmap_height = self._pixmap.height()
+
+            # Calculate image position (centered)
+            img_x = (label_width - pixmap_width) / 2.0
+            img_y = (label_height - pixmap_height) / 2.0
+
+            # Convert to image coordinates
+            image_x = click_x - img_x
+            image_y = click_y - img_y
+
+            # Check if click is within image bounds
+            if 0 <= image_x < pixmap_width and 0 <= image_y < pixmap_height:
+                self.clicked.emit(int(image_x), int(image_y))
+
+        super().mousePressEvent(event)
 
 
 class LiveImageViewer(QMainWindow):
@@ -47,7 +90,7 @@ class LiveImageViewer(QMainWindow):
     # Args: fluor_img, bf_img, threshold_img, tracked_bots, target
     update_signal = Signal(np.ndarray, np.ndarray, object, list, object)
 
-    # Qt signals for parameter changes (emitted when user adjusts sliders)
+    # Qt signals for detection parameter changes (emitted when user adjusts sliders)
     # These are the viewer's OUTPUT - connect them to detector methods
     method_changed = Signal(str)  # Detection method ('blob', 'contour', 'hough')
     min_radius_changed = Signal(int)  # Minimum microbot radius (pixels)
@@ -55,16 +98,30 @@ class LiveImageViewer(QMainWindow):
     threshold_changed = Signal(float)  # Threshold value (0-255, or None for auto)
     circularity_changed = Signal(float)  # Circularity threshold (0.0-1.0)
 
+    # Qt signals for stimulation controls
+    # These are the viewer's OUTPUT - connect them to coordinator methods
+    start_stim_clicked = Signal()  # Start stimulation button clicked
+    stop_stim_clicked = Signal()  # Stop stimulation button clicked
+    stim_duration_changed = Signal(int)  # Duration in milliseconds
+    stim_interval_changed = Signal(float)  # Interval in seconds
+    stim_power_changed = Signal(float)  # Power as percentage (0-100)
+    target_selected = Signal(float, float)  # Target position (x, y) in pixels
+
     def __init__(
         self,
         show_threshold: bool = False,
         show_parameters: bool = False,
+        show_stimulation: bool = False,
         window_title: str = "autoTACSI Live Viewer",
         initial_method: str = 'contour',
         initial_min_radius: int = 15,
         initial_max_radius: int = 50,
         initial_threshold: float = 127,
-        initial_circularity: float = 0.5
+        initial_circularity: float = 0.5,
+        initial_stim_duration: int = 100,
+        initial_stim_interval: float = 2.0,
+        initial_stim_power: float = 2.0,
+        initial_target: Optional[Tuple[float, float]] = None
     ):
         """
         Initialize live viewer.
@@ -72,12 +129,17 @@ class LiveImageViewer(QMainWindow):
         Args:
             show_threshold: If True, show threshold panel for parameter tuning
             show_parameters: If True, show parameter control panel with sliders
+            show_stimulation: If True, show stimulation control panel
             window_title: Window title
             initial_method: Initial detection method
             initial_min_radius: Initial minimum radius
             initial_max_radius: Initial maximum radius
             initial_threshold: Initial threshold value
             initial_circularity: Initial circularity threshold
+            initial_stim_duration: Initial stimulation duration in ms
+            initial_stim_interval: Initial stimulation interval in seconds
+            initial_stim_power: Initial laser power as percentage (0-100)
+            initial_target: Initial target position (x, y), or None for center
         """
         if not PYSIDE6_AVAILABLE:
             raise ImportError(
@@ -91,20 +153,29 @@ class LiveImageViewer(QMainWindow):
         # Settings
         self.show_threshold = show_threshold
         self.show_parameters = show_parameters
+        self.show_stimulation = show_stimulation
         self.window_title = window_title
 
-        # Initial parameter values
+        # Initial detection parameter values
         self.initial_method = initial_method
         self.initial_min_radius = initial_min_radius
         self.initial_max_radius = initial_max_radius
         self.initial_threshold = initial_threshold
         self.initial_circularity = initial_circularity
 
+        # Initial stimulation parameter values
+        self.initial_stim_duration = initial_stim_duration
+        self.initial_stim_interval = initial_stim_interval
+        self.initial_stim_power = initial_stim_power
+        self.initial_target = initial_target if initial_target else (512.0, 512.0)
+
         # State
         self.overlay_enabled = True
         self.frame_count = 0
         self.last_update_time = time.time()
         self.fps = 0.0
+        self.target_selection_mode = False  # True when waiting for user to click target
+        self.current_target = Position(*self.initial_target)  # Track current target
 
         # Setup UI
         self._setup_ui()
@@ -120,7 +191,15 @@ class LiveImageViewer(QMainWindow):
     def _setup_ui(self):
         """Setup user interface."""
         self.setWindowTitle(self.window_title)
-        self.resize(1600 if self.show_threshold else 1200, 700 if self.show_parameters else 600)
+
+        # Calculate window height based on panels shown
+        height = 600  # Base height
+        if self.show_parameters:
+            height += 120  # Add space for parameter panel
+        if self.show_stimulation:
+            height += 180  # Add space for stimulation panel
+
+        self.resize(1600 if self.show_threshold else 1200, height)
 
         # Central widget
         central = QWidget()
@@ -138,11 +217,19 @@ class LiveImageViewer(QMainWindow):
             param_panel = self._create_parameter_panel()
             main_layout.addWidget(param_panel)
 
+        # Stimulation control panel (if enabled)
+        if self.show_stimulation:
+            stim_panel = self._create_stimulation_panel()
+            main_layout.addWidget(stim_panel)
+
         # Image panels
         images_layout = QHBoxLayout()
 
-        # Fluorescence panel (with overlays)
-        self.fluor_label = self._create_image_panel("Fluorescence (with overlays)")
+        # Fluorescence panel (with overlays) - clickable if stimulation enabled
+        self.fluor_label = self._create_image_panel(
+            "Fluorescence (with overlays)",
+            clickable=self.show_stimulation
+        )
         images_layout.addWidget(self.fluor_label.parent())
 
         # Brightfield panel
@@ -184,12 +271,27 @@ class LiveImageViewer(QMainWindow):
         layout.addStretch()
         return controls
 
-    def _create_image_panel(self, title: str) -> QLabel:
-        """Create an image display panel with title."""
+    def _create_image_panel(self, title: str, clickable: bool = False) -> QLabel:
+        """
+        Create an image display panel with title.
+
+        Args:
+            title: Panel title
+            clickable: If True, use ClickableLabel for target selection
+
+        Returns:
+            QLabel or ClickableLabel instance
+        """
         group = QGroupBox(title)
         layout = QVBoxLayout(group)
 
-        label = QLabel()
+        # Use ClickableLabel for fluorescence panel if clickable requested
+        if clickable:
+            label = ClickableLabel()
+            label.clicked.connect(self._on_image_clicked)
+        else:
+            label = QLabel()
+
         label.setAlignment(Qt.AlignCenter)
         label.setMinimumSize(400, 400)
         label.setStyleSheet("QLabel { background-color: black; }")
@@ -308,6 +410,125 @@ class LiveImageViewer(QMainWindow):
         circularity = value / 100.0
         self.circularity_label.setText(f"{circularity:.2f}")
         self.circularity_changed.emit(circularity)
+
+    def _create_stimulation_panel(self) -> QWidget:
+        """Create stimulation control panel."""
+        panel = QGroupBox("Stimulation Controls")
+        layout = QVBoxLayout(panel)
+
+        # Button row: Start/Stop
+        button_layout = QHBoxLayout()
+        self.start_stim_button = QPushButton("Start Stimulation")
+        self.start_stim_button.clicked.connect(self._on_start_stim)
+        button_layout.addWidget(self.start_stim_button)
+
+        self.stop_stim_button = QPushButton("Stop Stimulation")
+        self.stop_stim_button.clicked.connect(self._on_stop_stim)
+        self.stop_stim_button.setEnabled(False)  # Initially disabled
+        button_layout.addWidget(self.stop_stim_button)
+
+        layout.addLayout(button_layout)
+
+        # Parameters form
+        form = QFormLayout()
+
+        # Duration (ms)
+        self.duration_spinbox = QSpinBox()
+        self.duration_spinbox.setRange(1, 1000)
+        self.duration_spinbox.setValue(self.initial_stim_duration)
+        self.duration_spinbox.setSuffix(" ms")
+        self.duration_spinbox.valueChanged.connect(self._on_duration_changed)
+        form.addRow("Duration:", self.duration_spinbox)
+
+        # Interval (s)
+        self.interval_spinbox = QDoubleSpinBox()
+        self.interval_spinbox.setRange(0.1, 10.0)
+        self.interval_spinbox.setValue(self.initial_stim_interval)
+        self.interval_spinbox.setSingleStep(0.1)
+        self.interval_spinbox.setSuffix(" s")
+        self.interval_spinbox.setDecimals(1)
+        self.interval_spinbox.valueChanged.connect(self._on_interval_changed)
+        form.addRow("Interval:", self.interval_spinbox)
+
+        # Power (%)
+        self.power_spinbox = QDoubleSpinBox()
+        self.power_spinbox.setRange(0.0, 100.0)
+        self.power_spinbox.setValue(self.initial_stim_power)
+        self.power_spinbox.setSingleStep(0.5)
+        self.power_spinbox.setSuffix(" %")
+        self.power_spinbox.setDecimals(1)
+        self.power_spinbox.valueChanged.connect(self._on_power_changed)
+        form.addRow("Laser Power:", self.power_spinbox)
+
+        # Mode (disabled for now)
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItems(['single', 'sequential'])
+        self.mode_combo.setEnabled(False)  # Greyed out as requested
+        form.addRow("Mode:", self.mode_combo)
+
+        layout.addLayout(form)
+
+        # Target selection row
+        target_layout = QHBoxLayout()
+        self.target_label = QLabel(f"Target: ({self.initial_target[0]:.1f}, {self.initial_target[1]:.1f})")
+        target_layout.addWidget(self.target_label)
+
+        self.select_target_button = QPushButton("Select Target")
+        self.select_target_button.clicked.connect(self._on_select_target)
+        target_layout.addWidget(self.select_target_button)
+
+        layout.addLayout(target_layout)
+
+        return panel
+
+    def _on_start_stim(self):
+        """Handle start stimulation button click."""
+        self.start_stim_button.setEnabled(False)
+        self.stop_stim_button.setEnabled(True)
+        self.start_stim_clicked.emit()
+
+    def _on_stop_stim(self):
+        """Handle stop stimulation button click."""
+        self.start_stim_button.setEnabled(True)
+        self.stop_stim_button.setEnabled(False)
+        self.stop_stim_clicked.emit()
+
+    def _on_duration_changed(self, value: int):
+        """Handle duration spinbox change."""
+        self.stim_duration_changed.emit(value)
+
+    def _on_interval_changed(self, value: float):
+        """Handle interval spinbox change."""
+        self.stim_interval_changed.emit(value)
+
+    def _on_power_changed(self, value: float):
+        """Handle power spinbox change."""
+        self.stim_power_changed.emit(value)
+
+    def _on_select_target(self):
+        """Handle select target button click - enter target selection mode."""
+        self.target_selection_mode = True
+        self.select_target_button.setText("Click on image...")
+        self.select_target_button.setEnabled(False)
+        # Change cursor on fluorescence image label
+        if hasattr(self, 'fluor_label'):
+            self.fluor_label.setCursor(QCursor(Qt.CrossCursor))
+
+    def _on_image_clicked(self, x: int, y: int):
+        """Handle click on fluorescence image - set target if in selection mode."""
+        if self.target_selection_mode:
+            # Exit selection mode
+            self.target_selection_mode = False
+            self.select_target_button.setText("Select Target")
+            self.select_target_button.setEnabled(True)
+            self.fluor_label.setCursor(QCursor(Qt.ArrowCursor))
+
+            # Update target label
+            self.target_label.setText(f"Target: ({float(x):.1f}, {float(y):.1f})")
+            self.current_target = Position(float(x), float(y))
+
+            # Emit signal for external handling
+            self.target_selected.emit(float(x), float(y))
 
     def _on_overlay_toggle(self, state):
         """Handle overlay checkbox toggle."""
