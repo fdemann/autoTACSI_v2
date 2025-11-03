@@ -192,12 +192,8 @@ class LiveImageViewer(QMainWindow):
         """Setup user interface."""
         self.setWindowTitle(self.window_title)
 
-        # Calculate window height based on panels shown
-        height = 600  # Base height
-        if self.show_parameters:
-            height += 120  # Add space for parameter panel
-        if self.show_stimulation:
-            height += 180  # Add space for stimulation panel
+        # Calculate window height (panels can be toggled, so allocate max space)
+        height = 900  # Base height + space for both panels (600 + 120 + 180)
 
         self.resize(1600 if self.show_threshold else 1200, height)
 
@@ -212,23 +208,23 @@ class LiveImageViewer(QMainWindow):
         controls = self._create_controls()
         main_layout.addWidget(controls)
 
-        # Parameter control panel (if enabled)
-        if self.show_parameters:
-            param_panel = self._create_parameter_panel()
-            main_layout.addWidget(param_panel)
+        # Parameter control panel (always create, visibility controlled by toggle)
+        self.param_panel = self._create_parameter_panel()
+        self.param_panel.setVisible(self.show_parameters)  # Set initial visibility
+        main_layout.addWidget(self.param_panel)
 
-        # Stimulation control panel (if enabled)
-        if self.show_stimulation:
-            stim_panel = self._create_stimulation_panel()
-            main_layout.addWidget(stim_panel)
+        # Stimulation control panel (always create, visibility controlled by toggle)
+        self.stim_panel = self._create_stimulation_panel()
+        self.stim_panel.setVisible(self.show_stimulation)  # Set initial visibility
+        main_layout.addWidget(self.stim_panel)
 
         # Image panels
         images_layout = QHBoxLayout()
 
-        # Fluorescence panel (with overlays) - clickable if stimulation enabled
+        # Fluorescence panel (with overlays) - always clickable for target selection
         self.fluor_label = self._create_image_panel(
             "Fluorescence (with overlays)",
-            clickable=self.show_stimulation
+            clickable=True  # Always clickable
         )
         images_layout.addWidget(self.fluor_label.parent())
 
@@ -267,6 +263,18 @@ class LiveImageViewer(QMainWindow):
             self.threshold_checkbox.setChecked(True)
             self.threshold_checkbox.stateChanged.connect(self._on_threshold_toggle)
             layout.addWidget(self.threshold_checkbox)
+
+        # Parameter panel toggle
+        self.param_panel_checkbox = QCheckBox("Detection Parameters")
+        self.param_panel_checkbox.setChecked(self.show_parameters)
+        self.param_panel_checkbox.stateChanged.connect(self._on_param_panel_toggle)
+        layout.addWidget(self.param_panel_checkbox)
+
+        # Stimulation panel toggle
+        self.stim_panel_checkbox = QCheckBox("Stimulation Controls")
+        self.stim_panel_checkbox.setChecked(self.show_stimulation)
+        self.stim_panel_checkbox.stateChanged.connect(self._on_stim_panel_toggle)
+        layout.addWidget(self.stim_panel_checkbox)
 
         layout.addStretch()
         return controls
@@ -538,6 +546,14 @@ class LiveImageViewer(QMainWindow):
         """Handle threshold checkbox toggle."""
         if self.threshold_label:
             self.threshold_label.parent().setVisible(state == Qt.Checked)
+
+    def _on_param_panel_toggle(self, state):
+        """Handle detection parameter panel toggle."""
+        self.param_panel.setVisible(state == Qt.Checked)
+
+    def _on_stim_panel_toggle(self, state):
+        """Handle stimulation control panel toggle."""
+        self.stim_panel.setVisible(state == Qt.Checked)
 
     # ==================== Public API ====================
 

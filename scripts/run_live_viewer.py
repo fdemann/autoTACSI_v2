@@ -5,27 +5,30 @@ Live Viewer Script - Monitor dual-channel images with parameter tuning.
 This script demonstrates the full autoTACSI live system with PySide6 viewer:
 - Dual-channel display (fluorescence + brightfield)
 - Detection overlay on fluorescence
-- Live parameter tuning with sliders
+- Live parameter tuning with sliders (toggle on/off in UI)
+- Stimulation controls (toggle on/off in UI)
 - Optional threshold view for debugging
-- Interactive stimulation control
+- Interactive target selection via mouse click
 
 Usage:
-    # With real hardware
+    # Basic viewer
     python scripts/run_live_viewer.py --folder /path/to/watch --calibration calibration.json
 
     # With simulated hardware (testing)
     python scripts/run_live_viewer.py --folder /path/to/watch --simulated
 
-    # With parameter tuning panel
+    # Start with parameter panel visible (can toggle in UI)
     python scripts/run_live_viewer.py --folder /path/to/watch --tune-parameters
 
-    # With threshold view (for debugging detection)
-    python scripts/run_live_viewer.py --folder /path/to/watch --show-threshold
+    # Start with stimulation controls visible (can toggle in UI)
+    python scripts/run_live_viewer.py --folder /path/to/watch --show-stimulation
 
 Features:
 - Real-time dual-channel image display
 - Live detection parameter tuning (threshold, radius, method)
-- Toggle stimulation on/off during experiment
+- Toggle panels on/off during operation (no restart needed)
+- Stimulation control with live parameter updates
+- Interactive target selection (click on image)
 - Automatic image pairing (NIS naming: *_c1.tif, *_c2.tif)
 - Safe shutdown with signal handling
 """
@@ -69,19 +72,27 @@ Examples:
   python scripts/run_live_viewer.py --folder /data/nis --simulated --tune-parameters --show-stimulation
 
 Controls:
-  Parameter tuning panel (when enabled with --tune-parameters):
+  Viewer checkboxes (always available):
+  - "Show Overlays" - Toggle detection overlays on/off
+  - "Detection Parameters" - Show/hide parameter tuning panel
+  - "Stimulation Controls" - Show/hide stimulation control panel
+
+  Detection Parameters panel (toggle to show/hide):
   - Detection method dropdown (blob/contour/hough)
   - Min/Max radius sliders
   - Threshold slider (for contour method)
   - Circularity slider (for contour method)
 
-  Stimulation controls (when enabled with --show-stimulation):
+  Stimulation Controls panel (toggle to show/hide):
   - Start/Stop Stimulation buttons
   - Duration spinbox (ms)
   - Interval spinbox (s)
   - Laser power spinbox (%)
   - Mode dropdown (greyed out - future feature)
   - Target selection: Click "Select Target", then click on fluorescence image
+
+  Note: --tune-parameters and --show-stimulation flags only control initial
+        visibility. You can toggle panels on/off anytime during operation.
         """
     )
 
@@ -103,7 +114,7 @@ Controls:
     parser.add_argument(
         "--tune-parameters",
         action="store_true",
-        help="Enable live parameter tuning panel with sliders"
+        help="Show detection parameter panel initially (can be toggled in UI)"
     )
     parser.add_argument(
         "--show-threshold",
@@ -113,7 +124,7 @@ Controls:
     parser.add_argument(
         "--show-stimulation",
         action="store_true",
-        help="Show stimulation control panel"
+        help="Show stimulation control panel initially (can be toggled in UI)"
     )
 
     # Target
@@ -307,16 +318,18 @@ def main():
     )
     print("✓ Viewer created")
 
-    # 8. Wire detection parameter signals (if parameter tuning enabled)
+    # 8. Wire detection parameter signals (always wire, panel visibility can be toggled)
+    print("\n8. Wiring detection parameter signals...")
+    viewer.method_changed.connect(detector.set_method)
+    viewer.min_radius_changed.connect(detector.set_min_radius)
+    viewer.max_radius_changed.connect(detector.set_max_radius)
+    viewer.threshold_changed.connect(detector.set_threshold)
+    viewer.circularity_changed.connect(detector.set_circularity_threshold)
+    print("✓ Detection parameter signals wired")
     if args.tune_parameters:
-        print("\n8. Wiring detection parameter signals...")
-        viewer.method_changed.connect(detector.set_method)
-        viewer.min_radius_changed.connect(detector.set_min_radius)
-        viewer.max_radius_changed.connect(detector.set_max_radius)
-        viewer.threshold_changed.connect(detector.set_threshold)
-        viewer.circularity_changed.connect(detector.set_circularity_threshold)
-        print("✓ Detection parameter signals wired (live tuning enabled)")
-        print("   → Changes in UI will immediately affect detection")
+        print("   → Parameter panel initially visible (can be toggled in UI)")
+    else:
+        print("   → Parameter panel initially hidden (can be toggled in UI)")
 
     # 9. Create master coordinator
     print("\n9. Creating master coordinator...")
@@ -339,18 +352,20 @@ def main():
     )
     print("✓ Master coordinator created")
 
-    # 10. Wire stimulation signals (if stimulation controls enabled)
+    # 10. Wire stimulation signals (always wire, panel visibility can be toggled)
+    print("\n10. Wiring stimulation control signals...")
+    viewer.start_stim_clicked.connect(coordinator.start_stimulation)
+    viewer.stop_stim_clicked.connect(coordinator.stop_stimulation)
+    viewer.stim_duration_changed.connect(coordinator.set_stim_duration)
+    viewer.stim_interval_changed.connect(coordinator.set_stim_interval)
+    viewer.stim_power_changed.connect(coordinator.set_stim_power)
+    viewer.target_selected.connect(lambda x, y: coordinator.set_target(Position(x, y)))
+    print("✓ Stimulation control signals wired")
+    print("   → Target selection enabled (click on fluorescence image)")
     if args.show_stimulation:
-        print("\n10. Wiring stimulation control signals...")
-        viewer.start_stim_clicked.connect(coordinator.start_stimulation)
-        viewer.stop_stim_clicked.connect(coordinator.stop_stimulation)
-        viewer.stim_duration_changed.connect(coordinator.set_stim_duration)
-        viewer.stim_interval_changed.connect(coordinator.set_stim_interval)
-        viewer.stim_power_changed.connect(coordinator.set_stim_power)
-        viewer.target_selected.connect(lambda x, y: coordinator.set_target(Position(x, y)))
-        print("✓ Stimulation control signals wired")
-        print("   → UI controls connected to coordinator")
-        print("   → Target selection enabled (click on fluorescence image)")
+        print("   → Stimulation panel initially visible (can be toggled in UI)")
+    else:
+        print("   → Stimulation panel initially hidden (can be toggled in UI)")
 
     # 11. Setup signal handlers
     setup_signal_handlers(app, coordinator)
@@ -369,11 +384,13 @@ def main():
     # 14. Show viewer and start Qt event loop
     print("\n" + "="*70)
     print("System running! Viewer window will appear shortly.")
-    if args.tune_parameters:
-        print("Use the detection parameter panel to adjust detection in real-time.")
-    if args.show_stimulation:
-        print("Use the stimulation controls to start/stop and adjust stimulation.")
-        print("Click 'Select Target' then click on the fluorescence image to set target.")
+    print("")
+    print("Viewer Controls:")
+    print("  - Use checkboxes to toggle panels: 'Detection Parameters', 'Stimulation Controls'")
+    print("  - Detection panel: Adjust method, radius, threshold, circularity in real-time")
+    print("  - Stimulation panel: Start/stop, adjust duration/interval/power")
+    print("  - Target selection: Click 'Select Target', then click on fluorescence image")
+    print("")
     print("Close the viewer window to quit.")
     print("="*70 + "\n")
 
