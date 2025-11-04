@@ -8,13 +8,14 @@ Clean, modular implementation for real-time microbot navigation with closed-loop
 - **File-based workflow** - NIS saves images → Python monitors folder → detects microbots → galvo control
 - **Decoupled detection and stimulation** - Run detection independently, toggle stimulation on/off during experiments
 - **Timer-based stimulation** - Stimulation rate independent of image acquisition rate
-- **Calibration system** - Interactive galvo-to-pixel transformation with 4-point calibration
+- **PySide6 GUI** - Modern Qt-based interface with startup menu, live dual-channel viewer, and interactive controls
+- **Calibration system** - Interactive galvo-to-pixel transformation with 4-point calibration (PySide6-based)
 - **Safety-enforced galvo control** with strict voltage violation checking
 - **Continuous laser control** - Start/stop methods for sustained laser output (calibration, manual control)
 - **Interactive control** - Toggle stimulation, change parameters, adjust targets during runtime
 - **Multi-bot ready architecture** - Infrastructure for tracking multiple microbots (Phase 2)
 - **Thread-safe state management** - Safe concurrent detection and stimulation
-- **Live visualization** with real-time matplotlib overlay
+- **Live visualization** - Dual-channel display with real-time overlays and parameter tuning
 - **CSV logging** of detections, voltages, and timestamps
 - **Modular architecture** for easy testing and development
 - **Hardware simulation mode** for testing without physical galvo/laser
@@ -68,7 +69,7 @@ autoTACSI_v2/
 │   │
 │   ├── calibration/                   # Calibration system
 │   │   ├── calibration_coordinator.py # CalibrationCoordinator workflow
-│   │   ├── click_selector.py          # Interactive laser spot selection
+│   │   ├── click_selector.py          # PySide6-based laser spot selection
 │   │   └── transform.py               # GalvoTransform (voltage↔pixel mapping)
 │   │
 │   ├── live/                          # Real-time control (MODULAR ARCHITECTURE)
@@ -77,7 +78,11 @@ autoTACSI_v2/
 │   │   ├── stimulation_coordinator.py # StimulationCoordinator (timer-based stimulation)
 │   │   ├── master_coordinator.py      # MasterCoordinator (state machine + orchestration)
 │   │   ├── tracker.py                 # MicrobotTracker (multi-bot tracking - Phase 2)
-│   │   └── live_debug_viewer.py       # LiveDebugViewer (real-time visualization)
+│   │   └── live_debug_viewer.py       # LiveDebugViewer (matplotlib-based, legacy)
+│   │
+│   ├── gui/                           # PySide6 GUI components
+│   │   ├── startup_window.py          # StartupWindow (configuration/launcher menu)
+│   │   └── live_viewer.py             # LiveImageViewer (dual-channel viewer with controls)
 │   │
 │   ├── visualization/                 # Visualization tools
 │   │   └── overlay.py                 # Visualizer for drawing detections/targets
@@ -85,39 +90,156 @@ autoTACSI_v2/
 │   └── utils/                         # Utilities
 │       └── image_io.py                # Image loading/saving (TIFF, PNG, JPG)
 │
-└── scripts/                           # Executable test/demo scripts
-    ├── callibrate_galvo.py            # Galvo calibration routine
+└── scripts/                           # Executable scripts
+    ├── run_autotacsi.py               # Main GUI application (recommended for most users)
+    ├── run_live_viewer.py             # GUI viewer with CLI args (power users/automation)
+    ├── run_live_control.py            # Terminal-based interactive control
+    ├── calibrate_galvo.py             # Galvo calibration routine
     ├── test_detection.py              # Static image detection with interactive viz
     ├── test_live_detection.py         # Live folder monitoring + detection
     ├── test_live_detection_save.py    # Live detection with CSV logging
     ├── test_live_detection_tune.py    # Interactive parameter tuning
-    ├── run_live_control.py            # Interactive live control (NEW - recommended)
     └── test_signal_handling.py        # Test hardware safety signal handling
 ```
 
 ## Usage
 
+### Choosing the Right Entry Point
+
+AutoTACSI provides **three main entry points** for different use cases:
+
+#### 1. `run_autotacsi.py` - GUI Application (Recommended for Most Users)
+
+**Best for:** Interactive use, first-time setup, calibration workflow
+
+```bash
+python scripts/run_autotacsi.py
+```
+
+**Features:**
+- **Startup menu** with visual configuration
+- Folder selection (watch folder, output folder)
+- Hardware detection and status
+- Integrated calibration workflow (create or load calibration)
+- "Start Detection" button (enabled when calibration loaded)
+- Returns to menu when viewer closes
+
+**Workflow:**
+1. Launch → Startup window appears
+2. Select folders via Browse buttons
+3. Hardware auto-detected (or use simulated)
+4. Calibrate laser OR load existing calibration
+5. Click "Start Detection" → Live viewer opens
+6. Close viewer → Return to startup menu
+
+**Use this when:**
+- Setting up for the first time
+- Need to calibrate before running
+- Want visual feedback and easy configuration
+- Running experiments interactively
+
+---
+
+#### 2. `run_live_viewer.py` - GUI Viewer with CLI Arguments (Power Users)
+
+**Best for:** Automation, scripting, known configurations
+
+```bash
+# With real hardware
+python scripts/run_live_viewer.py \
+    --folder /path/to/nis \
+    --calibration calibration.json
+
+# With simulated hardware
+python scripts/run_live_viewer.py \
+    --folder /path/to/test \
+    --simulated \
+    --tune-parameters
+```
+
+**Features:**
+- Same GUI viewer as `run_autotacsi.py`
+- Configured via command-line arguments
+- No startup menu
+- Direct launch to detection
+
+**Use this when:**
+- You already have a calibration file
+- Automating experiments with scripts
+- Known folder paths and settings
+- Want to skip the startup menu
+
+---
+
+#### 3. `run_live_control.py` - Terminal-Based Control
+
+**Best for:** Headless systems, SSH sessions, minimal GUI
+
+```bash
+python scripts/run_live_control.py \
+    --folder /path/to/nis \
+    --calibration calibration.json
+```
+
+**Features:**
+- No GUI, terminal-only
+- Interactive keyboard commands (s/i/t/q)
+- Status printed to console
+- Minimal resource usage
+
+**Use this when:**
+- Running on remote/headless system
+- SSH connection without X forwarding
+- Prefer terminal interface
+- Debugging or development
+
+---
+
+**Summary:**
+
+| Entry Point | Interface | Configuration | Best For |
+|------------|-----------|---------------|----------|
+| `run_autotacsi.py` | GUI Menu + Viewer | Interactive (GUI) | First-time users, calibration workflow |
+| `run_live_viewer.py` | Viewer Only | CLI Arguments | Power users, automation, known configs |
+| `run_live_control.py` | Terminal | CLI Arguments | Headless systems, SSH, minimal GUI |
+
+**Note:** All three create the same underlying component architecture (MasterCoordinator → DetectionCoordinator + StimulationCoordinator). They differ only in how you configure and interact with the system.
+
+---
+
 ### 0. Calibrate Galvo System (First Time Setup)
 
 **Important**: Run calibration before using the closed-loop control system to establish accurate voltage-to-pixel mapping.
 
+#### Option A: GUI-Based Calibration (Recommended)
+
+Use the startup menu in `run_autotacsi.py`:
+
 ```bash
-python scripts/callibrate_galvo.py --folder /path/to/nis/output
+python scripts/run_autotacsi.py
 ```
 
-This interactive script will:
-1. Move the laser to 4 calibration points (one in each quadrant)
-2. Wait for you to capture images with NIS
-3. Let you click on the laser spot in each image
-4. Compute and save the transformation to `calibration.json`
+1. Select watch folder
+2. Verify hardware detected
+3. Click "Calibrate Laser" button
+4. Follow on-screen instructions
+5. Calibration saved to `calibration.json`
 
-**Calibration workflow:**
+#### Option B: Standalone Calibration Script
+
+```bash
+python scripts/calibrate_galvo.py --folder /path/to/nis/output
+```
+
+**Calibration workflow (both methods):**
 - Remove filters so the laser is visible on camera
 - Set laser power low (default 2%) for safety
-- The script fires the laser continuously at each point
-- Capture image in NIS when laser is on
-- Click the center of the laser spot when prompted
-- Calibration file is saved and can be loaded in control scripts
+- The system fires the laser continuously at 4 points (one per quadrant)
+- Capture image in NIS when laser is on at each point
+- Click the center of the laser spot in the PySide6 dialog
+- Transformation computed and saved to `calibration.json`
+
+**Note:** Calibration now uses PySide6 dialogs instead of matplotlib for consistency with the main GUI.
 
 ### 1. Test Detection on Static Images (No Hardware)
 
@@ -678,8 +800,7 @@ The system handles multiple image formats automatically:
   - Multi-bot tracking infrastructure is in place (Phase 2)
   - Only need to implement `MicrobotTracker` to enable multi-bot support
 - **No trajectory prediction** - Stimulation is reactive, not predictive
-- **Config files not yet created** - Configuration is done via command-line args (except calibration which uses JSON)
-- **Limited viewer** - Current matplotlib viewer is basic; Qt-based viewer planned for better real-time performance
+- **Configuration persistence** - GUI settings not saved between sessions (folders, parameters)
 
 ## Future Enhancements
 
@@ -689,15 +810,16 @@ The system handles multiple image formats automatically:
 - Position history and velocity estimation
 - Sequential and parallel multi-bot stimulation
 
-### Viewer Improvements
-- Qt-based live viewer (PySide6) for better performance
-- Side-by-side fluorescence/brightfield display
-- Real-time overlay of detections and stimulation points
-- Interactive target selection via mouse clicks
+### GUI Enhancements
+- Configuration persistence (save/load window settings and parameters)
+- Recent folders/files history
+- Trajectory visualization (show bot paths over time)
+- Position/velocity statistics overlay
+- Experiment session recording and playback
+- YAML-based configuration files for experiment presets
 
 ### Advanced Features
 - Trajectory prediction and path planning
-- YAML-based configuration files
 - Real-time performance metrics dashboard
 - Automated testing suite
 - Advanced calibration validation tools
