@@ -32,7 +32,8 @@ class StimulationCoordinator:
         get_bots_callback: Callable[[], List[TrackedMicrobot]],
         interval: float = 2.0,
         duration: int = 100,
-        mode: str = 'single'
+        mode: str = 'single',
+        power_percent: float = 2.0
     ):
         """
         Initialize stimulation coordinator.
@@ -45,12 +46,14 @@ class StimulationCoordinator:
             mode: Stimulation mode - 'single' or 'sequential'
                   'single': Stimulate first bot only
                   'sequential': Stimulate all bots in rapid sequence
+            power_percent: Laser power as percentage 0-100 (default: 2.0%)
         """
         self.galvo = galvo
         self.get_bots = get_bots_callback
         self.interval = interval
         self.duration = duration
         self.mode = mode
+        self.power_percent = power_percent
 
         # State
         self.enabled = False
@@ -129,13 +132,17 @@ class StimulationCoordinator:
         if not bot.enabled_for_stimulation or bot.stimulation_voltage is None:
             return
 
+        # Convert power percentage to volts
+        power_volts = self._percent_to_volts(self.power_percent)
+
         # Stimulate
         try:
-            self.galvo.stimulate(bot.stimulation_voltage, duration=self.duration)
+            self.galvo.stimulate(bot.stimulation_voltage, duration=self.duration, power=power_volts)
             self.stim_count += 1
             self.last_stim_time = time.time()
             print(f"StimulationCoordinator: Stimulated bot {bot.id} at "
-                  f"({bot.stimulation_voltage[0]:.3f}V, {bot.stimulation_voltage[1]:.3f}V)")
+                  f"({bot.stimulation_voltage[0]:.3f}V, {bot.stimulation_voltage[1]:.3f}V) "
+                  f"with {self.power_percent:.1f}% power ({power_volts:.3f}V)")
 
         except Exception as e:
             print(f"StimulationCoordinator: Failed to stimulate bot {bot.id}: {e}")
@@ -151,6 +158,7 @@ class StimulationCoordinator:
             return
 
         stimulated_count = 0
+        power_volts = self._percent_to_volts(self.power_percent)
 
         for bot in bots:
             # Check if stimulation enabled for this bot and voltage available
@@ -159,7 +167,7 @@ class StimulationCoordinator:
 
             try:
                 # Stimulate this bot
-                self.galvo.stimulate(bot.stimulation_voltage, duration=self.duration)
+                self.galvo.stimulate(bot.stimulation_voltage, duration=self.duration, power=power_volts)
                 stimulated_count += 1
                 self.stim_count += 1
 
@@ -171,7 +179,8 @@ class StimulationCoordinator:
 
         if stimulated_count > 0:
             self.last_stim_time = time.time()
-            print(f"StimulationCoordinator: Stimulated {stimulated_count} bots")
+            print(f"StimulationCoordinator: Stimulated {stimulated_count} bots "
+                  f"at {self.power_percent:.1f}% power ({power_volts:.3f}V)")
 
     def set_interval(self, interval: float):
         """
@@ -182,6 +191,35 @@ class StimulationCoordinator:
         """
         self.interval = interval
         print(f"StimulationCoordinator: Interval changed to {interval}s")
+
+    def set_duration(self, duration: int):
+        """
+        Change stimulation duration.
+
+        Args:
+            duration: New duration in milliseconds
+        """
+        if duration < 1:
+            print(f"StimulationCoordinator: Invalid duration {duration}ms (must be >= 1)")
+            return
+
+        self.duration = duration
+        print(f"StimulationCoordinator: Duration changed to {duration}ms")
+
+    def set_power_percent(self, power_percent: float):
+        """
+        Change laser power.
+
+        Args:
+            power_percent: New power as percentage (0-100)
+        """
+        if not (0 <= power_percent <= 100):
+            print(f"StimulationCoordinator: Invalid power {power_percent}% (must be 0-100)")
+            return
+
+        self.power_percent = power_percent
+        power_volts = self._percent_to_volts(power_percent)
+        print(f"StimulationCoordinator: Power changed to {power_percent:.1f}% ({power_volts:.3f}V)")
 
     def set_mode(self, mode: str):
         """
@@ -197,11 +235,26 @@ class StimulationCoordinator:
         self.mode = mode
         print(f"StimulationCoordinator: Mode changed to {mode}")
 
+    def _percent_to_volts(self, percent: float) -> float:
+        """
+        Convert power percentage to volts.
+
+        Args:
+            percent: Power as percentage (0-100)
+
+        Returns:
+            Power in volts (0.0-5.0V)
+        """
+        # Laser max is 5.0V (from GalvoController default)
+        return (percent / 100.0) * 5.0
+
     def get_stats(self) -> dict:
         """Get current statistics."""
         return {
             'enabled': self.enabled,
             'interval': self.interval,
+            'duration': self.duration,
+            'power_percent': self.power_percent,
             'mode': self.mode,
             'stim_count': self.stim_count,
             'last_stim_time': self.last_stim_time

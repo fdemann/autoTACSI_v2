@@ -59,7 +59,11 @@ class MasterCoordinator:
         delete_images_after_use: bool = True,
         stim_interval: float = 2.0,
         stim_duration: int = 100,
-        stim_mode: str = 'single'
+        stim_mode: str = 'single',
+        stim_power_percent: float = 2.0,
+        viewer = None,
+        dual_channel: bool = False,
+        provide_threshold: bool = False
     ):
         """
         Initialize master coordinator.
@@ -76,6 +80,10 @@ class MasterCoordinator:
             stim_interval: Stimulation interval in seconds (default: 2.0)
             stim_duration: Laser pulse duration in ms (default: 100)
             stim_mode: 'single' or 'sequential' (default: 'single')
+            stim_power_percent: Laser power as percentage 0-100 (default: 2.0%)
+            viewer: LiveImageViewer instance (optional)
+            dual_channel: If True, expect paired _c1/_c2 images
+            provide_threshold: If True, generate threshold image for tuning
         """
         # Components (for creating sub-coordinators)
         self.detector = detector
@@ -86,11 +94,15 @@ class MasterCoordinator:
         self.log_folder = Path(log_folder) if log_folder else None
         self.enable_logging = enable_logging
         self.delete_images_after_use = delete_images_after_use
+        self.viewer = viewer
+        self.dual_channel = dual_channel
 
         # Current state (shared between threads)
         self.state_lock = threading.Lock()
         self.tracked_bots = []  # List[TrackedMicrobot]
-        self.current_image = None  # Latest image (for viewer)
+        self.current_fluor_img = None  # Fluorescence image (for viewer)
+        self.current_bf_img = None  # Brightfield image (for viewer, dual channel only)
+        self.current_threshold_img = None  # Threshold image (for tuning)
 
         # State flags
         self.detection_running = False
@@ -103,7 +115,9 @@ class MasterCoordinator:
             calibration=calibration,
             target=target,
             update_callback=self._on_detection_update,
-            delete_images_after_use=delete_images_after_use
+            delete_images_after_use=delete_images_after_use,
+            dual_channel=dual_channel,
+            provide_threshold=provide_threshold
         )
 
         self.stim_coord = StimulationCoordinator(
@@ -111,7 +125,8 @@ class MasterCoordinator:
             get_bots_callback=self._get_tracked_bots,
             interval=stim_interval,
             duration=stim_duration,
-            mode=stim_mode
+            mode=stim_mode,
+            power_percent=stim_power_percent
         )
 
         # Logging
@@ -263,6 +278,26 @@ class MasterCoordinator:
         self.stim_coord.set_interval(interval)
         self._log(f"Updated stim interval to {interval}s")
 
+    def set_stim_duration(self, duration: int):
+        """
+        Update stimulation duration.
+
+        Args:
+            duration: New duration in milliseconds
+        """
+        self.stim_coord.set_duration(duration)
+        self._log(f"Updated stim duration to {duration}ms")
+
+    def set_stim_power(self, power_percent: float):
+        """
+        Update laser power.
+
+        Args:
+            power_percent: New power as percentage (0-100)
+        """
+        self.stim_coord.set_power_percent(power_percent)
+        self._log(f"Updated stim power to {power_percent:.1f}%")
+
     def set_stim_mode(self, mode: str):
         """
         Update stimulation mode.
@@ -275,17 +310,30 @@ class MasterCoordinator:
 
     # ==================== Callbacks (from sub-coordinators) ====================
 
-    def _on_detection_update(self, tracked_bots: List[TrackedMicrobot], image: Optional[np.ndarray]):
+    def _on_detection_update(self, tracked_bots: List[TrackedMicrobot], *images):
         """
         Called by DetectionCoordinator when new detection results available.
 
         Args:
             tracked_bots: List of tracked microbots
-            image: Current image
+            *images: Variable args for images
+                Single channel: fluor_img, threshold_img
+                Dual channel: fluor_img, bf_img, threshold_img
         """
         with self.state_lock:
             self.tracked_bots = tracked_bots
-            self.current_image = image
+
+            # Parse images based on mode
+            if self.dual_channel:
+                # Dual channel: fluor, bf, threshold
+                self.current_fluor_img = images[0] if len(images) > 0 else None
+                self.current_bf_img = images[1] if len(images) > 1 else None
+                self.current_threshold_img = images[2] if len(images) > 2 else None
+            else:
+                # Single channel: fluor, threshold
+                self.current_fluor_img = images[0] if len(images) > 0 else None
+                self.current_bf_img = None
+                self.current_threshold_img = images[1] if len(images) > 1 else None
 
             # Log detection results
             if tracked_bots:
@@ -301,6 +349,27 @@ class MasterCoordinator:
             # Optional: Save to log file
             if self.log_folder:
                 self._save_log_entry(tracked_bots)
+
+            # Notify viewer
+            if self.viewer and self.current_fluor_img is not None:
+                if self.dual_channel and self.current_bf_img is not None:
+                    # Dual channel mode
+                    self.viewer.update(
+                        self.current_fluor_img,
+                        self.current_bf_img,
+                        self.current_threshold_img,
+                        tracked_bots,
+                        self.target
+                    )
+                else:
+                    # Single channel mode (show fluor twice or just once)
+                    self.viewer.update(
+                        self.current_fluor_img,
+                        self.current_fluor_img,  # Show same image twice for now
+                        self.current_threshold_img,
+                        tracked_bots,
+                        self.target
+                    )
 
     def _get_tracked_bots(self) -> List[TrackedMicrobot]:
         """
