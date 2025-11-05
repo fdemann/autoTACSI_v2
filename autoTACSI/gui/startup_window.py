@@ -9,10 +9,62 @@ and launch the main detection viewer.
 from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
-    QLabel, QPushButton, QFileDialog, QGroupBox, QMessageBox, QLineEdit
+    QLabel, QPushButton, QFileDialog, QGroupBox, QMessageBox, QLineEdit,
+    QProgressDialog
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QThread
 from PySide6.QtGui import QFont
+
+
+class CalibrationWorker(QThread):
+    """Worker thread for running calibration without blocking the GUI."""
+
+    # Signals to communicate with the main thread
+    finished = Signal(object)  # Emits the transform object when successful
+    error = Signal(str)  # Emits error message if calibration fails
+    status_update = Signal(str)  # Emits status updates during calibration
+
+    def __init__(self, galvo, watch_folder, parent=None):
+        """
+        Initialize calibration worker.
+
+        Args:
+            galvo: GalvoController instance
+            watch_folder: Path to watch folder for images
+            parent: Parent QObject
+        """
+        super().__init__(parent)
+        self.galvo = galvo
+        self.watch_folder = watch_folder
+
+    def run(self):
+        """Run calibration in background thread."""
+        from autoTACSI.calibration import CalibrationCoordinator
+
+        try:
+            self.status_update.emit("Creating calibration coordinator...")
+
+            # Create calibration coordinator
+            coordinator = CalibrationCoordinator(
+                galvo=self.galvo,
+                watch_folder=str(self.watch_folder),
+                laser_power=0.02,  # 2% power
+                delete_images_after_use=False,
+                interactive_prompt=False  # Skip terminal prompt - already confirmed
+            )
+
+            self.status_update.emit("Running calibration... (see console and dialog windows)")
+
+            # Run calibration (this will block this thread, not the GUI thread)
+            transform = coordinator.run_calibration()
+
+            if transform:
+                self.finished.emit(transform)
+            else:
+                self.error.emit("Calibration was cancelled or failed")
+
+        except Exception as e:
+            self.error.emit(str(e))
 
 
 class StartupWindow(QMainWindow):
@@ -408,20 +460,19 @@ class StartupWindow(QMainWindow):
             self._run_calibration()
 
     def _run_calibration(self):
-        """Run the calibration workflow."""
+        """Run the calibration workflow in a background thread."""
         from autoTACSI.hardware.galvo_controller import GalvoController, GalvoControllerSimulated
-        from autoTACSI.calibration import CalibrationCoordinator
 
         self._update_status("Starting calibration...")
 
-        # Initialize variables before try block to ensure they exist in finally block
-        galvo = None
-        coordinator = None
+        # Store galvo reference for cleanup
+        self._calibration_galvo = None
+        self._calibration_worker = None
 
         try:
             # Create galvo controller
             if self.hardware_detected and self.hardware_device:
-                galvo = GalvoController(device=self.hardware_device)
+                self._calibration_galvo = GalvoController(device=self.hardware_device)
             else:
                 # Use simulated hardware
                 QMessageBox.information(
@@ -432,66 +483,136 @@ class StartupWindow(QMainWindow):
                     "• Have images in the watch folder\n"
                     "• Click on positions in the images"
                 )
-                galvo = GalvoControllerSimulated()
+                self._calibration_galvo = GalvoControllerSimulated()
 
-            # Create calibration coordinator
-            coordinator = CalibrationCoordinator(
-                galvo=galvo,
-                watch_folder=str(self.watch_folder),
-                laser_power=0.02,  # 2% power
-                delete_images_after_use=False,
-                interactive_prompt=False  # Skip terminal prompt - already confirmed via GUI dialog
+            # Disable calibrate button while calibration is running
+            self.calibrate_btn.setEnabled(False)
+
+            # Create worker thread
+            self._calibration_worker = CalibrationWorker(
+                galvo=self._calibration_galvo,
+                watch_folder=self.watch_folder,
+                parent=self
             )
 
-            # Run calibration
-            self._update_status("Running calibration... (see console for instructions)")
-            transform = coordinator.run_calibration()
+            # Connect signals
+            self._calibration_worker.finished.connect(self._on_calibration_success)
+            self._calibration_worker.error.connect(self._on_calibration_error)
+            self._calibration_worker.status_update.connect(self._update_status)
 
-            if transform:
-                # Calibration successful
-                self.calibration_file = Path("calibration.json")
-                self.calibration_status_label.setText(f"✓ Calibration complete: {self.calibration_file.name}")
-                self.calibration_status_label.setStyleSheet(
-                    "background-color: #e8f5e9; padding: 5px; border: 1px solid #4CAF50; "
-                    "border-radius: 3px; color: #2e7d32;"
-                )
-                self._update_status("Calibration completed successfully!")
-                self._update_start_button()
+            # Create a non-modal progress dialog so GUI stays responsive
+            self._calibration_progress = QProgressDialog(
+                "Calibration in progress...\n\n"
+                "Check console for instructions and watch for dialog windows.",
+                "Cancel", 0, 0, self
+            )
+            self._calibration_progress.setWindowTitle("Calibration Running")
+            self._calibration_progress.setMinimumDuration(0)
+            self._calibration_progress.setModal(False)  # Non-modal so dialogs work
+            self._calibration_progress.canceled.connect(self._on_calibration_cancelled)
+            self._calibration_progress.show()
 
-                QMessageBox.information(
-                    self,
-                    "Calibration Complete",
-                    f"Calibration saved to: {self.calibration_file}\n\n"
-                    "You can now start detection."
-                )
-            else:
-                self._update_status("Calibration cancelled or failed")
-                QMessageBox.warning(
-                    self,
-                    "Calibration Failed",
-                    "Calibration was cancelled or failed.\n\n"
-                    "Please try again or load an existing calibration file."
-                )
+            # Start calibration in background thread
+            self._calibration_worker.start()
 
         except Exception as e:
             self._update_status(f"Calibration error: {e}")
             QMessageBox.critical(
                 self,
                 "Calibration Error",
-                f"An error occurred during calibration:\n\n{e}"
+                f"An error occurred during calibration setup:\n\n{e}"
             )
+            self._cleanup_calibration()
 
-        finally:
-            # Always close hardware - use proper None checks instead of locals()
-            try:
-                # Clear coordinator's reference to galvo first to prevent
-                # singleton issues when creating a new instance later
-                if coordinator is not None:
-                    coordinator.galvo = None
-                if galvo is not None:
-                    galvo.close()
-            except Exception as e:
-                print(f"[Startup] Warning: Error during cleanup: {e}")
+    def _on_calibration_success(self, transform):
+        """Handle successful calibration completion."""
+        # Close progress dialog
+        if hasattr(self, '_calibration_progress'):
+            self._calibration_progress.close()
+
+        # Update UI
+        self.calibration_file = Path("calibration.json")
+        self.calibration_status_label.setText(f"✓ Calibration complete: {self.calibration_file.name}")
+        self.calibration_status_label.setStyleSheet(
+            "background-color: #e8f5e9; padding: 5px; border: 1px solid #4CAF50; "
+            "border-radius: 3px; color: #2e7d32;"
+        )
+        self._update_status("Calibration completed successfully!")
+        self._update_start_button()
+
+        # Re-enable calibrate button
+        self.calibrate_btn.setEnabled(True)
+
+        # Show success message
+        QMessageBox.information(
+            self,
+            "Calibration Complete",
+            f"Calibration saved to: {self.calibration_file}\n\n"
+            "You can now start detection."
+        )
+
+        # Clean up
+        self._cleanup_calibration()
+
+    def _on_calibration_error(self, error_msg):
+        """Handle calibration error."""
+        # Close progress dialog
+        if hasattr(self, '_calibration_progress'):
+            self._calibration_progress.close()
+
+        # Re-enable calibrate button
+        self.calibrate_btn.setEnabled(True)
+
+        self._update_status(f"Calibration error: {error_msg}")
+
+        QMessageBox.warning(
+            self,
+            "Calibration Failed",
+            f"Calibration was cancelled or failed:\n\n{error_msg}\n\n"
+            "Please try again or load an existing calibration file."
+        )
+
+        # Clean up
+        self._cleanup_calibration()
+
+    def _on_calibration_cancelled(self):
+        """Handle calibration cancellation."""
+        # Try to stop the worker thread
+        if hasattr(self, '_calibration_worker') and self._calibration_worker is not None:
+            # Request interruption and wait briefly
+            self._calibration_worker.requestInterruption()
+            self._calibration_worker.wait(1000)  # Wait up to 1 second
+
+        # Re-enable calibrate button
+        self.calibrate_btn.setEnabled(True)
+
+        self._update_status("Calibration cancelled by user")
+
+        # Clean up
+        self._cleanup_calibration()
+
+    def _cleanup_calibration(self):
+        """Clean up calibration resources."""
+        try:
+            # Clean up worker thread
+            if hasattr(self, '_calibration_worker') and self._calibration_worker is not None:
+                if self._calibration_worker.isRunning():
+                    self._calibration_worker.requestInterruption()
+                    self._calibration_worker.wait(2000)
+                self._calibration_worker = None
+
+            # Clean up galvo
+            if hasattr(self, '_calibration_galvo') and self._calibration_galvo is not None:
+                self._calibration_galvo.close()
+                del self._calibration_galvo
+                self._calibration_galvo = None
+
+            # Force release the singleton to ensure no stale references remain
+            from autoTACSI.hardware.galvo_controller import GalvoController
+            GalvoController.release_singleton()
+
+        except Exception as e:
+            print(f"[Startup] Warning: Error during calibration cleanup: {e}")
 
     def _update_start_button(self):
         """Update the start button enabled state."""
