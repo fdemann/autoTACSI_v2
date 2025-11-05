@@ -31,7 +31,6 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 from autoTACSI.core import MicrobotDetector, StimulationController, Position
-from autoTACSI.hardware import GalvoController, GalvoControllerSimulated
 from autoTACSI.calibration import GalvoTransform
 from autoTACSI.live import MasterCoordinator
 from autoTACSI.gui import LiveImageViewer, StartupWindow
@@ -45,7 +44,6 @@ class AutoTACSIApplication:
         self.startup_window = None
         self.viewer = None
         self.coordinator = None
-        self.galvo = None
 
         # Default detection parameters
         self.detection_params = {
@@ -112,14 +110,16 @@ class AutoTACSIApplication:
             controller = StimulationController()
             print("✓ Controller created")
 
-            # 4. Create galvo controller
-            print(f"\n4. Creating galvo controller...")
+            # 4. Prepare hardware configuration
+            print(f"\n4. Preparing hardware configuration...")
+            hardware_config = {
+                'device': config['hardware_device'],
+                'simulated': config['use_simulated']
+            }
             if config['use_simulated']:
-                self.galvo = GalvoControllerSimulated()
-                print("✓ Simulated galvo created (no real hardware)")
+                print("✓ Will use simulated hardware")
             else:
-                self.galvo = GalvoController(device=config['hardware_device'])
-                print(f"✓ Real galvo created (device={config['hardware_device']})")
+                print(f"✓ Will use real hardware (device={config['hardware_device']})")
 
             # 5. Create target
             target = Position(self.target_pos[0], self.target_pos[1])
@@ -158,7 +158,7 @@ class AutoTACSIApplication:
             self.coordinator = MasterCoordinator(
                 detector=detector,
                 controller=controller,
-                galvo=self.galvo,
+                hardware_config=hardware_config,
                 calibration=calibration,
                 target=target,
                 viewer=self.viewer,
@@ -172,7 +172,7 @@ class AutoTACSIApplication:
                 stim_power_percent=self.stim_params['power'],
                 stim_mode='single'
             )
-            print("✓ Master coordinator created")
+            print("✓ Master coordinator created (with galvo)")
 
             # 9. Wire stimulation signals
             print("\n9. Wiring stimulation control signals...")
@@ -223,21 +223,10 @@ class AutoTACSIApplication:
         """Handle viewer window close."""
         print("\nViewer closed. Shutting down detection...")
 
-        # Shutdown coordinator
+        # Shutdown coordinator (it handles galvo cleanup now)
         if self.coordinator:
             self.coordinator.shutdown()
-            # Clear coordinator's reference to galvo to prevent singleton issues
-            if hasattr(self.coordinator, 'galvo'):
-                self.coordinator.galvo = None
             self.coordinator = None
-
-        # Close hardware
-        if self.galvo:
-            try:
-                self.galvo.close()
-            except:
-                pass
-            self.galvo = None
 
         # Show startup window again
         if self.startup_window:
@@ -250,14 +239,6 @@ class AutoTACSIApplication:
             print("\n\nSignal received, shutting down...")
             if self.coordinator:
                 self.coordinator.shutdown()
-                # Clear coordinator's reference to galvo to prevent singleton issues
-                if hasattr(self.coordinator, 'galvo'):
-                    self.coordinator.galvo = None
-            if self.galvo:
-                try:
-                    self.galvo.close()
-                except:
-                    pass
             self.app.quit()
             sys.exit(0)
 

@@ -25,7 +25,7 @@ from autoTACSI.core import (
     Position,
     TrackedMicrobot
 )
-from autoTACSI.hardware import GalvoController
+from autoTACSI.hardware import GalvoController, GalvoControllerSimulated
 from autoTACSI.calibration import GalvoTransform
 from autoTACSI.live.detection_coordinator import DetectionCoordinator
 from autoTACSI.live.stimulation_coordinator import StimulationCoordinator
@@ -51,9 +51,9 @@ class MasterCoordinator:
         self,
         detector: MicrobotDetector,
         controller: StimulationController,
-        galvo: GalvoController,
         calibration: GalvoTransform,
         target: Position,
+        hardware_config: dict,
         log_folder: Optional[str] = None,
         enable_logging: bool = True,
         delete_images_after_use: bool = True,
@@ -71,9 +71,11 @@ class MasterCoordinator:
         Args:
             detector: MicrobotDetector instance
             controller: StimulationController instance
-            galvo: GalvoController instance
             calibration: GalvoTransform for pixel↔voltage conversion
             target: Target position for microbots
+            hardware_config: Dict with 'device' and 'simulated' keys for creating galvo.
+                           Example: {'device': 'Dev1', 'simulated': False}
+                           Coordinator creates and owns the galvo controller.
             log_folder: Where to save logs (optional)
             enable_logging: Whether to print log messages
             delete_images_after_use: If True, delete images after loading
@@ -88,7 +90,6 @@ class MasterCoordinator:
         # Components (for creating sub-coordinators)
         self.detector = detector
         self.controller = controller
-        self.galvo = galvo
         self.calibration = calibration
         self.target = target
         self.log_folder = Path(log_folder) if log_folder else None
@@ -96,6 +97,9 @@ class MasterCoordinator:
         self.delete_images_after_use = delete_images_after_use
         self.viewer = viewer
         self.dual_channel = dual_channel
+
+        # Create galvo from hardware config (coordinator owns it)
+        self.galvo = self._create_galvo(hardware_config)
 
         # Current state (shared between threads)
         self.state_lock = threading.Lock()
@@ -132,6 +136,26 @@ class MasterCoordinator:
         # Logging
         if self.log_folder:
             self.log_folder.mkdir(parents=True, exist_ok=True)
+
+    def _create_galvo(self, hardware_config: dict) -> GalvoController:
+        """
+        Create galvo controller from hardware configuration.
+
+        Args:
+            hardware_config: Dict with keys:
+                - 'simulated' (bool): If True, create simulated controller
+                - 'device' (str): Device name (e.g., 'Dev1'), used if not simulated
+
+        Returns:
+            GalvoController or GalvoControllerSimulated instance
+        """
+        if hardware_config.get('simulated', False):
+            self._log("Creating simulated galvo controller")
+            return GalvoControllerSimulated()
+        else:
+            device = hardware_config.get('device', 'Dev1')
+            self._log(f"Creating real galvo controller (device={device})")
+            return GalvoController(device=device)
 
     # ==================== Public API ====================
 
@@ -209,8 +233,16 @@ class MasterCoordinator:
         if self.detection_running:
             self.stop_detection()
 
-        # Safety stop galvo
-        self.galvo.safety_stop()
+        # Close galvo (coordinator always owns it)
+        if self.galvo:
+            try:
+                self.galvo.close()
+                self._log("✓ Galvo closed and singleton released")
+            except Exception as e:
+                self._log(f"✗ Error closing galvo: {e}")
+            finally:
+                self.galvo = None
+
         self._log("Shutdown complete")
 
     # ==================== State Access ====================
