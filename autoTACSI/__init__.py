@@ -1,11 +1,12 @@
 # autoTACSI/__init__.py
 """
-autoTACSI v2 - Automated Thermally Actuated Cell Sorting and Isolation
-Live microscopy control system for microbot navigation.
+autoTACSI v0.2
+A platform for automating thermally activated cell-signal imaging microbots
+MicroRobotic Bioengineering Lab, 2025
 """
 
-__version__ = "2.0.0"
-__author__ = "Your Name"
+__version__ = "0.2.0"
+__author__ = "MicroRobotic Bioengineering Lab"
 
 from .core import Position, Microbot, MicrobotDetector, StimulationController
 from .visualization import Visualizer

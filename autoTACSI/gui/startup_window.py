@@ -23,7 +23,7 @@ class StartupWindow(QMainWindow):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("autoTACSI v2 - Startup")
+        self.setWindowTitle("autoTACSI v0.2 - Startup")
         self.resize(800, 600)
 
         # Configuration state
@@ -49,7 +49,7 @@ class StartupWindow(QMainWindow):
         main_layout.setContentsMargins(20, 20, 20, 20)
 
         # Title
-        title = QLabel("autoTACSI v2")
+        title = QLabel("autoTACSI v0.2")
         title_font = QFont()
         title_font.setPointSize(24)
         title_font.setBold(True)
@@ -57,10 +57,15 @@ class StartupWindow(QMainWindow):
         title.setAlignment(Qt.AlignCenter)
         main_layout.addWidget(title)
 
-        subtitle = QLabel("Automated Thermally Actuated Cell Sorting and Isolation")
+        subtitle = QLabel("A platform for automating thermally activated cell-signal imaging microbots")
         subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setStyleSheet("font-size: 11pt; color: #666; margin-bottom: 20px;")
+        subtitle.setStyleSheet("font-size: 11pt; color: #666;")
         main_layout.addWidget(subtitle)
+
+        affiliation = QLabel("MicroRobotic Bioengineering Lab, 2025")
+        affiliation.setAlignment(Qt.AlignCenter)
+        affiliation.setStyleSheet("font-size: 9pt; color: #888; margin-bottom: 20px;")
+        main_layout.addWidget(affiliation)
 
         # Configuration Section
         config_group = self._create_configuration_section()

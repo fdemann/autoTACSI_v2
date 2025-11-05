@@ -267,8 +267,9 @@ class AutoTACSIApplication:
 
 def main():
     """Main entry point."""
-    print("AutoTACSI v2.0")
-    print("Automated Thermally Actuated Cell Sorting and Isolation")
+    print("autoTACSI v0.2")
+    print("A platform for automating thermally activated cell-signal imaging microbots")
+    print("MicroRobotic Bioengineering Lab, 2025")
     print("")
 
     app = AutoTACSIApplication()

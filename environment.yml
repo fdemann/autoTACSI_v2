@@ -1,8 +1,8 @@
-# autoTACSI v2 - Conda Environment
+# autoTACSI v0.2 - Conda Environment
 # Create with: conda env create --prefix ./env -f environment.yml
 # Activate with: conda activate ./env
 
-name: autoTACSI_v2
+name: autoTACSI_v0.2
 
 channels:
   - conda-forge

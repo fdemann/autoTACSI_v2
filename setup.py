@@ -1,13 +1,13 @@
 # setup.py
-"""Setup file for autoTACSI v2 - Live microscopy control system"""
+"""Setup file for autoTACSI v0.2 - Live microscopy control system"""
 
 from setuptools import setup, find_packages
 
 setup(
     name="autoTACSI",
-    version="2.0.0",
-    description="Automated Thermally Actuated Cell Sorting and Isolation - Live Control System",
-    author="Your Name",
+    version="0.2.0",
+    description="A platform for automating thermally activated cell-signal imaging microbots",
+    author="MicroRobotic Bioengineering Lab",
     packages=find_packages(),
     install_requires=[
         'numpy>=1.20.0',
