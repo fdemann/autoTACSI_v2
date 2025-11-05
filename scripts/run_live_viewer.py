@@ -40,7 +40,6 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication
 
 from autoTACSI.core import MicrobotDetector, StimulationController, Position
-from autoTACSI.hardware import GalvoController, GalvoControllerSimulated
 from autoTACSI.calibration import GalvoTransform
 from autoTACSI.live import MasterCoordinator
 from autoTACSI.gui import LiveImageViewer
@@ -231,19 +230,11 @@ Controls:
     return parser.parse_args()
 
 
-def setup_signal_handlers(app, coordinator, galvo):
+def setup_signal_handlers(app, coordinator):
     """Setup signal handlers for clean shutdown."""
     def signal_handler(signum, frame):
         print("\n\nSignal received, shutting down...")
         coordinator.shutdown()
-        # Clear coordinator's reference to galvo to prevent singleton issues
-        if hasattr(coordinator, 'galvo'):
-            coordinator.galvo = None
-        # Close galvo to release singleton
-        try:
-            galvo.close()
-        except:
-            pass
         app.quit()
         sys.exit(0)
 
@@ -291,14 +282,16 @@ def main():
     controller = StimulationController()
     print("✓ Controller created")
 
-    # 5. Create galvo controller
-    print(f"\n5. Creating galvo controller (simulated={args.simulated})...")
+    # 5. Prepare hardware configuration
+    print(f"\n5. Preparing hardware configuration (simulated={args.simulated})...")
+    hardware_config = {
+        'device': args.device,
+        'simulated': args.simulated
+    }
     if args.simulated:
-        galvo = GalvoControllerSimulated()
-        print("✓ Simulated galvo created (no real hardware)")
+        print("✓ Will use simulated hardware")
     else:
-        galvo = GalvoController(device=args.device)
-        print(f"✓ Real galvo created (device={args.device})")
+        print(f"✓ Will use real hardware (device={args.device})")
 
     # 6. Create target
     target = Position(args.target_x, args.target_y)
@@ -344,7 +337,7 @@ def main():
     coordinator = MasterCoordinator(
         detector=detector,
         controller=controller,
-        galvo=galvo,
+        hardware_config=hardware_config,
         calibration=calibration,
         target=target,
         viewer=viewer,
@@ -376,7 +369,7 @@ def main():
         print("   → Stimulation panel initially hidden (can be toggled in UI)")
 
     # 11. Setup signal handlers
-    setup_signal_handlers(app, coordinator, galvo)
+    setup_signal_handlers(app, coordinator)
 
     # 12. Start detection
     print(f"\n11. Starting detection on folder: {args.folder}")
@@ -407,13 +400,8 @@ def main():
     try:
         sys.exit(app.exec())
     finally:
-        # Ensure clean shutdown
+        # Ensure clean shutdown (coordinator handles galvo cleanup)
         coordinator.shutdown()
-        # Clear coordinator's reference to galvo to prevent singleton issues
-        if hasattr(coordinator, 'galvo'):
-            coordinator.galvo = None
-        # Close galvo to release singleton
-        galvo.close()
         print("\nShutdown complete. Goodbye!")
 
 
