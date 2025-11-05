@@ -414,6 +414,10 @@ class StartupWindow(QMainWindow):
 
         self._update_status("Starting calibration...")
 
+        # Initialize variables before try block to ensure they exist in finally block
+        galvo = None
+        coordinator = None
+
         try:
             # Create galvo controller
             if self.hardware_detected and self.hardware_device:
@@ -478,15 +482,16 @@ class StartupWindow(QMainWindow):
             )
 
         finally:
-            # Always close hardware
+            # Always close hardware - use proper None checks instead of locals()
             try:
                 # Clear coordinator's reference to galvo first to prevent
                 # singleton issues when creating a new instance later
-                if 'coordinator' in locals() and coordinator is not None:
+                if coordinator is not None:
                     coordinator.galvo = None
-                galvo.close()
-            except:
-                pass
+                if galvo is not None:
+                    galvo.close()
+            except Exception as e:
+                print(f"[Startup] Warning: Error during cleanup: {e}")
 
     def _update_start_button(self):
         """Update the start button enabled state."""
