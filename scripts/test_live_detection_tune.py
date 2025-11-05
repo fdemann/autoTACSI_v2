@@ -500,7 +500,7 @@ def main():
             print(f"WARNING: Invalid target format. Ignoring.")
     
     print("=" * 70)
-    print("autoTACSI v2 - Live Detection with Interactive Tuning")
+    print("autoTACSI v0.2 - Live Detection with Interactive Tuning")
     print("=" * 70)
     print(f"Watch folder: {args.folder}")
     print(f"Output folder: {args.output}")

@@ -1,4 +1,10 @@
-# autoTACSI v2 - Live Microscopy Control System
+# autoTACSI v0.2
+
+**A platform for automating thermally activated cell-signal imaging microbots**
+
+*MicroRobotic Bioengineering Lab, 2025*
+
+---
 
 Clean, modular implementation for real-time microbot navigation with closed-loop laser control.
 
