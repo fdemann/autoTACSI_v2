@@ -108,6 +108,8 @@ def main():
     except KeyboardInterrupt:
         print("\n\nCalibration interrupted by user")
     finally:
+        # Clear coordinator's reference to prevent singleton issues
+        coordinator.galvo = None
         galvo.close()
         _galvo_controller = None  # Clear global reference after cleanup
 

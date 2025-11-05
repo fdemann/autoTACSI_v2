@@ -231,11 +231,19 @@ Controls:
     return parser.parse_args()
 
 
-def setup_signal_handlers(app, coordinator):
+def setup_signal_handlers(app, coordinator, galvo):
     """Setup signal handlers for clean shutdown."""
     def signal_handler(signum, frame):
         print("\n\nSignal received, shutting down...")
         coordinator.shutdown()
+        # Clear coordinator's reference to galvo to prevent singleton issues
+        if hasattr(coordinator, 'galvo'):
+            coordinator.galvo = None
+        # Close galvo to release singleton
+        try:
+            galvo.close()
+        except:
+            pass
         app.quit()
         sys.exit(0)
 
@@ -368,7 +376,7 @@ def main():
         print("   → Stimulation panel initially hidden (can be toggled in UI)")
 
     # 11. Setup signal handlers
-    setup_signal_handlers(app, coordinator)
+    setup_signal_handlers(app, coordinator, galvo)
 
     # 12. Start detection
     print(f"\n11. Starting detection on folder: {args.folder}")
@@ -401,6 +409,11 @@ def main():
     finally:
         # Ensure clean shutdown
         coordinator.shutdown()
+        # Clear coordinator's reference to galvo to prevent singleton issues
+        if hasattr(coordinator, 'galvo'):
+            coordinator.galvo = None
+        # Close galvo to release singleton
+        galvo.close()
         print("\nShutdown complete. Goodbye!")
 
 

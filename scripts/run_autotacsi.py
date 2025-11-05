@@ -226,6 +226,9 @@ class AutoTACSIApplication:
         # Shutdown coordinator
         if self.coordinator:
             self.coordinator.shutdown()
+            # Clear coordinator's reference to galvo to prevent singleton issues
+            if hasattr(self.coordinator, 'galvo'):
+                self.coordinator.galvo = None
             self.coordinator = None
 
         # Close hardware
@@ -247,6 +250,9 @@ class AutoTACSIApplication:
             print("\n\nSignal received, shutting down...")
             if self.coordinator:
                 self.coordinator.shutdown()
+                # Clear coordinator's reference to galvo to prevent singleton issues
+                if hasattr(self.coordinator, 'galvo'):
+                    self.coordinator.galvo = None
             if self.galvo:
                 try:
                     self.galvo.close()

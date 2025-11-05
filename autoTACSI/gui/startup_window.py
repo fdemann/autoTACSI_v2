@@ -474,6 +474,10 @@ class StartupWindow(QMainWindow):
         finally:
             # Always close hardware
             try:
+                # Clear coordinator's reference to galvo first to prevent
+                # singleton issues when creating a new instance later
+                if 'coordinator' in locals() and coordinator is not None:
+                    coordinator.galvo = None
                 galvo.close()
             except:
                 pass
