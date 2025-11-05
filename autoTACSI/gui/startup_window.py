@@ -430,7 +430,8 @@ class StartupWindow(QMainWindow):
                 galvo=galvo,
                 watch_folder=str(self.watch_folder),
                 laser_power=0.02,  # 2% power
-                delete_images_after_use=False
+                delete_images_after_use=False,
+                interactive_prompt=False  # Skip terminal prompt - already confirmed via GUI dialog
             )
 
             # Run calibration

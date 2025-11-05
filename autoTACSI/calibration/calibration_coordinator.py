@@ -14,7 +14,8 @@ class CalibrationCoordinator:
     GalvoController at the hardware level - no application-level handling needed.
     """
 
-    def __init__(self, galvo, watch_folder, laser_power=0.02, delete_images_after_use=False):
+    def __init__(self, galvo, watch_folder, laser_power=0.02, delete_images_after_use=False,
+                 interactive_prompt=True):
         """
         Initialize calibration coordinator.
 
@@ -24,11 +25,14 @@ class CalibrationCoordinator:
             laser_power: Laser power for calibration (0.0-1.0, default 0.02 = 2%)
             delete_images_after_use: If True, delete calibration images after processing.
                                     Default False to preserve images for review.
+            interactive_prompt: If True, show terminal prompt before starting (default True).
+                               Set to False when using GUI dialogs for confirmation.
         """
         self.galvo = galvo
         self.watch_folder = Path(watch_folder)
         self.laser_power = laser_power
         self.delete_images_after_use = delete_images_after_use
+        self.interactive_prompt = interactive_prompt
 
         # Calibration points in each quadrant
         self.test_voltages = [
@@ -48,7 +52,7 @@ class CalibrationCoordinator:
     def run_calibration(self):
         """
         Run full calibration sequence.
-        
+
         Returns:
             GalvoTransform: Fitted transformation
         """
@@ -62,7 +66,11 @@ class CalibrationCoordinator:
         print("4. Take image when laser is on")
         print("5. Click on laser spot in displayed image")
         print("="*70)
-        input("Press Enter when ready to start...")
+
+        # Only show interactive prompt if requested (CLI mode)
+        # GUI mode skips this since it already has confirmation dialogs
+        if self.interactive_prompt:
+            input("Press Enter when ready to start...")
 
         # Signal handling is provided automatically by GalvoController
 
