@@ -53,8 +53,7 @@ class MasterCoordinator:
         controller: StimulationController,
         calibration: GalvoTransform,
         target: Position,
-        hardware_config: Optional[dict] = None,
-        galvo: Optional[GalvoController] = None,
+        hardware_config: dict,
         log_folder: Optional[str] = None,
         enable_logging: bool = True,
         delete_images_after_use: bool = True,
@@ -76,9 +75,7 @@ class MasterCoordinator:
             target: Target position for microbots
             hardware_config: Dict with 'device' and 'simulated' keys for creating galvo.
                            Example: {'device': 'Dev1', 'simulated': False}
-                           If provided, coordinator creates and owns galvo.
-            galvo: GalvoController instance (DEPRECATED - use hardware_config instead)
-                  Kept for backward compatibility. Will be removed in future version.
+                           Coordinator creates and owns the galvo controller.
             log_folder: Where to save logs (optional)
             enable_logging: Whether to print log messages
             delete_images_after_use: If True, delete images after loading
@@ -101,21 +98,8 @@ class MasterCoordinator:
         self.viewer = viewer
         self.dual_channel = dual_channel
 
-        # Create or receive galvo
-        if galvo is not None:
-            # Backward compatibility: galvo passed in directly
-            self._log("⚠️  Warning: Passing 'galvo' parameter is deprecated. Use 'hardware_config' instead.")
-            self.galvo = galvo
-            self._owns_galvo = False  # Don't close it in shutdown
-        elif hardware_config is not None:
-            # New pattern: Create galvo internally from config
-            self.galvo = self._create_galvo(hardware_config)
-            self._owns_galvo = True  # Close it in shutdown
-        else:
-            raise ValueError(
-                "Must provide either 'hardware_config' or 'galvo' parameter.\n"
-                "Recommended: Use hardware_config={'device': 'Dev1', 'simulated': False}"
-            )
+        # Create galvo from hardware config (coordinator owns it)
+        self.galvo = self._create_galvo(hardware_config)
 
         # Current state (shared between threads)
         self.state_lock = threading.Lock()
@@ -249,20 +233,15 @@ class MasterCoordinator:
         if self.detection_running:
             self.stop_detection()
 
-        # Close galvo if we own it, otherwise just safety stop
-        if self._owns_galvo:
-            if self.galvo:
-                try:
-                    self.galvo.close()
-                    self._log("✓ Galvo closed and singleton released")
-                except Exception as e:
-                    self._log(f"✗ Error closing galvo: {e}")
-                finally:
-                    self.galvo = None
-        else:
-            # Backward compatibility: just safety stop if galvo was passed in
-            self.galvo.safety_stop()
-            self._log("✓ Galvo safety stop (not owned by coordinator)")
+        # Close galvo (coordinator always owns it)
+        if self.galvo:
+            try:
+                self.galvo.close()
+                self._log("✓ Galvo closed and singleton released")
+            except Exception as e:
+                self._log(f"✗ Error closing galvo: {e}")
+            finally:
+                self.galvo = None
 
         self._log("Shutdown complete")
 
