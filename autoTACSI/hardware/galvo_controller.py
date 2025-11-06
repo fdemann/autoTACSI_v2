@@ -53,8 +53,12 @@ class GalvoController:
 
         Raises:
             RuntimeError: If instance already exists
+
+        Note: The singleton is stored on the base GalvoController class,
+        not on subclasses, to ensure proper cleanup works with inheritance.
         """
-        if cls._instance is not None:
+        # Always check and store on the BASE class to avoid inheritance issues
+        if GalvoController._instance is not None:
             raise RuntimeError(
                 "GalvoController instance already exists! "
                 "Only one instance allowed to prevent hardware conflicts. "
@@ -62,7 +66,8 @@ class GalvoController:
                 "Tip: Use 'with GalvoController(...) as galvo:' for automatic cleanup."
             )
         instance = super().__new__(cls)
-        cls._instance = instance
+        # Store on base class, not subclass, to ensure cleanup works properly
+        GalvoController._instance = instance
         return instance
 
     @classmethod
@@ -75,10 +80,12 @@ class GalvoController:
 
         This is a safety valve for situations where the normal cleanup process
         may have left a stale reference.
+
+        Note: Always operates on the base class to work correctly with inheritance.
         """
-        if cls._instance is not None:
+        if GalvoController._instance is not None:
             print("[GalvoController] Warning: Forcefully releasing singleton instance")
-        cls._instance = None
+        GalvoController._instance = None
 
     def __init__(self, device="Dev1", x_channel=24, y_channel=25, laser_channel=8,
                  galvo_range=0.8, laser_max=5.0, default_power=0.1,
