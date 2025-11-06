@@ -8,10 +8,14 @@ Responsibilities:
 - Provides public API for control
 - Thread-safe state updates
 
-NOTE: Old MasterCoordinator is now split into:
-  - DetectionCoordinator (image monitoring + detection)
-  - StimulationCoordinator (timer-based stimulation)
-  - MasterCoordinator (state machine + orchestration)
+ARCHITECTURE NOTE:
+This is a PURE ORCHESTRATOR - no hardware concerns!
+- DetectionCoordinator: Image monitoring + detection (no hardware)
+- StimulationCoordinator: Timer-based stimulation + OWNS galvo hardware
+- MasterCoordinator: State machine + orchestration (no hardware)
+
+This completes the separation of concerns from the original architecture
+refactoring (commit b0b4777), where hardware ownership moved to the actual user.
 """
 import threading
 from typing import List, Optional
@@ -25,7 +29,6 @@ from autoTACSI.core import (
     Position,
     TrackedMicrobot
 )
-from autoTACSI.hardware import GalvoController, GalvoControllerSimulated
 from autoTACSI.calibration import GalvoTransform
 from autoTACSI.live.detection_coordinator import DetectionCoordinator
 from autoTACSI.live.stimulation_coordinator import StimulationCoordinator
@@ -73,9 +76,9 @@ class MasterCoordinator:
             controller: StimulationController instance
             calibration: GalvoTransform for pixel↔voltage conversion
             target: Target position for microbots
-            hardware_config: Dict with 'device' and 'simulated' keys for creating galvo.
+            hardware_config: Dict with 'device' and 'simulated' keys.
                            Example: {'device': 'Dev1', 'simulated': False}
-                           Coordinator creates and owns the galvo controller.
+                           Passed to StimulationCoordinator for galvo creation.
             log_folder: Where to save logs (optional)
             enable_logging: Whether to print log messages
             delete_images_after_use: If True, delete images after loading
@@ -97,9 +100,6 @@ class MasterCoordinator:
         self.delete_images_after_use = delete_images_after_use
         self.viewer = viewer
         self.dual_channel = dual_channel
-
-        # Create galvo from hardware config (coordinator owns it)
-        self.galvo = self._create_galvo(hardware_config)
 
         # Current state (shared between threads)
         self.state_lock = threading.Lock()
@@ -124,9 +124,10 @@ class MasterCoordinator:
             provide_threshold=provide_threshold
         )
 
+        # StimulationCoordinator now creates and owns the galvo!
         self.stim_coord = StimulationCoordinator(
-            galvo=galvo,
             get_bots_callback=self._get_tracked_bots,
+            hardware_config=hardware_config,  # ← Pass to stim coordinator
             interval=stim_interval,
             duration=stim_duration,
             mode=stim_mode,
@@ -136,26 +137,6 @@ class MasterCoordinator:
         # Logging
         if self.log_folder:
             self.log_folder.mkdir(parents=True, exist_ok=True)
-
-    def _create_galvo(self, hardware_config: dict) -> GalvoController:
-        """
-        Create galvo controller from hardware configuration.
-
-        Args:
-            hardware_config: Dict with keys:
-                - 'simulated' (bool): If True, create simulated controller
-                - 'device' (str): Device name (e.g., 'Dev1'), used if not simulated
-
-        Returns:
-            GalvoController or GalvoControllerSimulated instance
-        """
-        if hardware_config.get('simulated', False):
-            self._log("Creating simulated galvo controller")
-            return GalvoControllerSimulated()
-        else:
-            device = hardware_config.get('device', 'Dev1')
-            self._log(f"Creating real galvo controller (device={device})")
-            return GalvoController(device=device)
 
     # ==================== Public API ====================
 
@@ -222,26 +203,21 @@ class MasterCoordinator:
         self._log("Stopped stimulation")
 
     def shutdown(self):
-        """Shutdown everything cleanly."""
+        """
+        Shutdown everything cleanly.
+
+        Orchestrates shutdown of sub-coordinators. StimulationCoordinator
+        handles its own galvo cleanup.
+        """
         self._log("Shutting down MasterCoordinator...")
 
-        # Stop stimulation first
-        if self.stimulation_running:
-            self.stop_stimulation()
-
-        # Stop detection
+        # Stop detection (will also stop stimulation if running)
         if self.detection_running:
             self.stop_detection()
 
-        # Close galvo (coordinator always owns it)
-        if self.galvo:
-            try:
-                self.galvo.close()
-                self._log("✓ Galvo closed and singleton released")
-            except Exception as e:
-                self._log(f"✗ Error closing galvo: {e}")
-            finally:
-                self.galvo = None
+        # Shutdown stimulation coordinator (closes galvo if owned)
+        if self.stim_coord:
+            self.stim_coord.shutdown()
 
         self._log("Shutdown complete")
 

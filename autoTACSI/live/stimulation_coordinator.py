@@ -2,16 +2,23 @@
 StimulationCoordinator - Manages timer-based stimulation.
 
 Responsibilities:
+- OWNS and manages galvo hardware (the only component that uses it!)
 - Runs independent timer loop (e.g., every 2 seconds)
 - Reads current stimulation points from MasterCoordinator
 - Actuates galvo/laser when enabled
 - Decoupled from image detection rate
+
+ARCHITECTURE NOTE:
+StimulationCoordinator now owns the galvo because it's the ONLY component
+that actually uses it (via galvo.stimulate()). This follows the principle of
+"ownership by actual user" and completes the separation of concerns from the
+original architecture refactoring (commit b0b4777).
 """
 import threading
 import time
 from typing import Callable, List, Tuple, Optional
 
-from autoTACSI.hardware import GalvoController
+from autoTACSI.hardware import GalvoController, GalvoControllerSimulated
 from autoTACSI.core import TrackedMicrobot
 
 
@@ -28,8 +35,9 @@ class StimulationCoordinator:
 
     def __init__(
         self,
-        galvo: GalvoController,
         get_bots_callback: Callable[[], List[TrackedMicrobot]],
+        hardware_config: Optional[dict] = None,
+        galvo: Optional[GalvoController] = None,
         interval: float = 2.0,
         duration: int = 100,
         mode: str = 'single',
@@ -39,8 +47,12 @@ class StimulationCoordinator:
         Initialize stimulation coordinator.
 
         Args:
-            galvo: GalvoController instance
             get_bots_callback: Function to call to get current tracked bots
+            hardware_config: Dict with 'device' and 'simulated' keys for creating galvo.
+                           Example: {'device': 'Dev1', 'simulated': False}
+                           If provided, coordinator creates and owns galvo.
+            galvo: GalvoController instance (DEPRECATED - use hardware_config instead)
+                  Kept for backward compatibility. Will be removed in future version.
             interval: Stimulation interval in seconds (default: 2.0)
             duration: Laser pulse duration in milliseconds (default: 100)
             mode: Stimulation mode - 'single' or 'sequential'
@@ -48,12 +60,27 @@ class StimulationCoordinator:
                   'sequential': Stimulate all bots in rapid sequence
             power_percent: Laser power as percentage 0-100 (default: 2.0%)
         """
-        self.galvo = galvo
         self.get_bots = get_bots_callback
         self.interval = interval
         self.duration = duration
         self.mode = mode
         self.power_percent = power_percent
+
+        # Create or receive galvo
+        if galvo is not None:
+            # Backward compatibility: galvo passed in directly
+            print("⚠️  StimulationCoordinator: Passing 'galvo' parameter is deprecated. Use 'hardware_config' instead.")
+            self.galvo = galvo
+            self._owns_galvo = False  # Don't close it in shutdown
+        elif hardware_config is not None:
+            # New pattern: Create galvo internally from config
+            self.galvo = self._create_galvo(hardware_config)
+            self._owns_galvo = True  # Close it in shutdown
+        else:
+            raise ValueError(
+                "Must provide either 'hardware_config' or 'galvo' parameter.\n"
+                "Recommended: Use hardware_config={'device': 'Dev1', 'simulated': False}"
+            )
 
         # State
         self.enabled = False
@@ -63,6 +90,26 @@ class StimulationCoordinator:
         # Statistics
         self.stim_count = 0
         self.last_stim_time = None
+
+    def _create_galvo(self, hardware_config: dict) -> GalvoController:
+        """
+        Create galvo controller from hardware configuration.
+
+        Args:
+            hardware_config: Dict with keys:
+                - 'simulated' (bool): If True, create simulated controller
+                - 'device' (str): Device name (e.g., 'Dev1'), used if not simulated
+
+        Returns:
+            GalvoController or GalvoControllerSimulated instance
+        """
+        if hardware_config.get('simulated', False):
+            print("[StimulationCoordinator] Creating simulated galvo controller")
+            return GalvoControllerSimulated()
+        else:
+            device = hardware_config.get('device', 'Dev1')
+            print(f"[StimulationCoordinator] Creating real galvo controller (device={device})")
+            return GalvoController(device=device)
 
     def start(self):
         """Start periodic stimulation."""
@@ -81,7 +128,7 @@ class StimulationCoordinator:
         print(f"StimulationCoordinator: Started (interval={self.interval}s, mode={self.mode})")
 
     def stop(self):
-        """Stop periodic stimulation."""
+        """Stop periodic stimulation (does NOT close galvo - use shutdown() for that)."""
         if not self.enabled:
             return
 
@@ -93,6 +140,33 @@ class StimulationCoordinator:
             self.timer_thread.join(timeout=2.0)
 
         print(f"StimulationCoordinator: Stopped (delivered {self.stim_count} stimulations)")
+
+    def shutdown(self):
+        """
+        Shutdown stimulation coordinator and close galvo hardware.
+
+        This method:
+        1. Stops stimulation if running
+        2. Closes galvo if owned (created via hardware_config)
+        3. Releases singleton instance
+        """
+        print("[StimulationCoordinator] Shutting down...")
+
+        # Stop stimulation first
+        if self.enabled:
+            self.stop()
+
+        # Close galvo if we own it
+        if self._owns_galvo and self.galvo:
+            try:
+                self.galvo.close()
+                print("[StimulationCoordinator] ✓ Galvo closed and singleton released")
+            except Exception as e:
+                print(f"[StimulationCoordinator] ✗ Error closing galvo: {e}")
+            finally:
+                self.galvo = None
+
+        print("[StimulationCoordinator] Shutdown complete")
 
     def _stim_loop(self):
         """Main stimulation loop (runs in separate thread)."""
