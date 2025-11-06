@@ -526,8 +526,13 @@ class StartupWindow(QMainWindow):
 
     def _on_calibration_success(self, transform):
         """Handle successful calibration completion."""
-        # Close progress dialog
+        # Disconnect and close progress dialog to prevent spurious canceled signal
         if hasattr(self, '_calibration_progress'):
+            # Disconnect canceled signal first to prevent it firing when we close the dialog
+            try:
+                self._calibration_progress.canceled.disconnect(self._on_calibration_cancelled)
+            except:
+                pass  # Ignore if already disconnected
             self._calibration_progress.close()
 
         # Update UI
@@ -556,8 +561,13 @@ class StartupWindow(QMainWindow):
 
     def _on_calibration_error(self, error_msg):
         """Handle calibration error."""
-        # Close progress dialog
+        # Disconnect and close progress dialog to prevent spurious canceled signal
         if hasattr(self, '_calibration_progress'):
+            # Disconnect canceled signal first to prevent it firing when we close the dialog
+            try:
+                self._calibration_progress.canceled.disconnect(self._on_calibration_cancelled)
+            except:
+                pass  # Ignore if already disconnected
             self._calibration_progress.close()
 
         # Re-enable calibrate button
@@ -593,6 +603,12 @@ class StartupWindow(QMainWindow):
 
     def _cleanup_calibration(self):
         """Clean up calibration resources."""
+        # Prevent double-cleanup with a flag
+        if hasattr(self, '_cleanup_in_progress') and self._cleanup_in_progress:
+            return
+
+        self._cleanup_in_progress = True
+
         try:
             # Clean up worker thread
             if hasattr(self, '_calibration_worker') and self._calibration_worker is not None:
@@ -613,6 +629,8 @@ class StartupWindow(QMainWindow):
 
         except Exception as e:
             print(f"[Startup] Warning: Error during calibration cleanup: {e}")
+        finally:
+            self._cleanup_in_progress = False
 
     def _update_start_button(self):
         """Update the start button enabled state."""
