@@ -406,8 +406,18 @@ class StartupWindow(QMainWindow):
                 )
                 self._update_status(f"Calibration loaded: {calibration_path.name}")
 
-                # Enable start button if calibration is loaded
+                # Enable start button if calibration is loaded AND watch folder is set
                 self._update_start_button()
+
+                # Show reminder if watch folder is not set
+                if self.watch_folder is None:
+                    QMessageBox.information(
+                        self,
+                        "Watch Folder Required",
+                        "Calibration loaded successfully!\n\n"
+                        "To enable the 'Start Detection' button, please also select a watch folder.\n\n"
+                        "The watch folder is where NIS Elements saves images during live detection."
+                    )
             else:
                 QMessageBox.warning(
                     self,

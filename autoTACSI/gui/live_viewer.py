@@ -551,31 +551,49 @@ class LiveImageViewer(QMainWindow):
         """Handle detection parameter panel toggle."""
         is_visible = (state == Qt.Checked)
         self.param_panel.setVisible(is_visible)
-        # Force layout to recalculate when showing/hiding
-        # Qt requires invalidate + activate to properly recompute layout
-        layout = self.centralWidget().layout()
-        layout.invalidate()
-        layout.activate()
-        # Force widget to update its geometry
-        self.centralWidget().updateGeometry()
-        # Process events to ensure layout changes are applied
-        from PySide6.QtCore import QCoreApplication
-        QCoreApplication.processEvents()
+
+        # Force complete layout recalculation
+        # This is needed because Qt's layout sometimes doesn't properly
+        # recalculate space allocation for dynamically shown/hidden widgets
+        self._force_layout_update()
 
     def _on_stim_panel_toggle(self, state):
         """Handle stimulation control panel toggle."""
         is_visible = (state == Qt.Checked)
         self.stim_panel.setVisible(is_visible)
-        # Force layout to recalculate when showing/hiding
-        # Qt requires invalidate + activate to properly recompute layout
+
+        # Force complete layout recalculation
+        self._force_layout_update()
+
+    def _force_layout_update(self):
+        """
+        Force Qt to fully recalculate the layout.
+
+        This is necessary when dynamically showing/hiding widgets because:
+        - setVisible() alone doesn't trigger layout recalculation
+        - The layout needs to be invalidated and reactivated
+        - Size hints need to be recalculated
+        - Window geometry needs adjustment
+        """
+        # Get the main layout
         layout = self.centralWidget().layout()
+
+        # Invalidate all cached layout information
         layout.invalidate()
-        layout.activate()
-        # Force widget to update its geometry
+
+        # Force recalculation of size constraints
         self.centralWidget().updateGeometry()
-        # Process events to ensure layout changes are applied
-        from PySide6.QtCore import QCoreApplication
-        QCoreApplication.processEvents()
+
+        # Activate the layout (recalculates geometry)
+        layout.activate()
+
+        # Adjust window size to fit new content
+        # This ensures the window resizes to show/hide panels properly
+        self.adjustSize()
+
+        # Force immediate repaint
+        self.centralWidget().update()
+        self.update()
 
     # ==================== Public API ====================
 
