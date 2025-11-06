@@ -18,7 +18,7 @@ try:
     from PySide6.QtWidgets import (
         QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
         QLabel, QCheckBox, QStatusBar, QGroupBox, QSlider,
-        QComboBox, QFormLayout, QPushButton, QSpinBox, QDoubleSpinBox
+        QComboBox, QFormLayout, QPushButton, QSpinBox, QDoubleSpinBox, QFrame
     )
     from PySide6.QtCore import Qt, Signal, QTimer
     from PySide6.QtGui import QImage, QPixmap, QPainter, QPen, QColor, QCursor
@@ -192,92 +192,127 @@ class LiveImageViewer(QMainWindow):
         """Setup user interface."""
         self.setWindowTitle(self.window_title)
 
-        # Calculate window height (panels can be toggled, so allocate max space)
-        height = 900  # Base height + space for both panels (600 + 120 + 180)
-
-        self.resize(1600 if self.show_threshold else 1200, height)
+        # Larger window size with side panel layout
+        self.resize(1600 if self.show_threshold else 1400, 900)
 
         # Central widget
         central = QWidget()
         self.setCentralWidget(central)
 
-        # Main layout
-        main_layout = QVBoxLayout(central)
+        # Main layout - horizontal split between images and controls
+        main_layout = QHBoxLayout(central)
+        main_layout.setSpacing(10)
 
-        # Top controls
-        controls = self._create_controls()
-        main_layout.addWidget(controls)
+        # Left side: Image panels
+        images_container = QWidget()
+        images_layout = QVBoxLayout(images_container)
+        images_layout.setContentsMargins(0, 0, 0, 0)
 
-        # Parameter control panel (always create, visibility controlled by toggle)
-        self.param_panel = self._create_parameter_panel()
-        self.param_panel.setVisible(self.show_parameters)  # Set initial visibility
-        main_layout.addWidget(self.param_panel)
-
-        # Stimulation control panel (always create, visibility controlled by toggle)
-        self.stim_panel = self._create_stimulation_panel()
-        self.stim_panel.setVisible(self.show_stimulation)  # Set initial visibility
-        main_layout.addWidget(self.stim_panel)
-
-        # Image panels
-        images_layout = QHBoxLayout()
+        # Image display area
+        image_panels_layout = QHBoxLayout()
 
         # Fluorescence panel (with overlays) - always clickable for target selection
         self.fluor_label = self._create_image_panel(
             "Fluorescence (with overlays)",
             clickable=True  # Always clickable
         )
-        images_layout.addWidget(self.fluor_label.parent())
+        image_panels_layout.addWidget(self.fluor_label.parent())
 
         # Brightfield panel
         self.bf_label = self._create_image_panel("Brightfield")
-        images_layout.addWidget(self.bf_label.parent())
+        image_panels_layout.addWidget(self.bf_label.parent())
 
         # Optional threshold panel
         if self.show_threshold:
             self.threshold_label = self._create_image_panel("Threshold (tuning)")
-            images_layout.addWidget(self.threshold_label.parent())
+            image_panels_layout.addWidget(self.threshold_label.parent())
         else:
             self.threshold_label = None
 
-        main_layout.addLayout(images_layout)
+        images_layout.addLayout(image_panels_layout)
+        main_layout.addWidget(images_container, stretch=1)  # Images get most space
+
+        # Right side: Control panel
+        control_panel = self._create_side_control_panel()
+        main_layout.addWidget(control_panel)
 
         # Status bar
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self.status_bar.showMessage("Waiting for images...")
 
-    def _create_controls(self) -> QWidget:
-        """Create control panel."""
-        controls = QWidget()
-        layout = QHBoxLayout(controls)
+    def _create_side_control_panel(self) -> QWidget:
+        """Create side control panel with dropdown for panel selection."""
+        panel = QWidget()
+        panel.setMaximumWidth(400)  # Limit width so images get more space
+        layout = QVBoxLayout(panel)
+        layout.setSpacing(15)
+
+        # Title
+        title = QLabel("Controls")
+        title_font = title.font()
+        title_font.setPointSize(14)
+        title_font.setBold(True)
+        title.setFont(title_font)
+        layout.addWidget(title)
+
+        # Panel selection dropdown
+        panel_selector_layout = QFormLayout()
+        self.panel_selector = QComboBox()
+        self.panel_selector.addItem("Stimulation Controls")
+        self.panel_selector.addItem("Detection Parameters")
+        # Default to stimulation
+        self.panel_selector.setCurrentIndex(0)
+        self.panel_selector.currentIndexChanged.connect(self._on_panel_selection_changed)
+        panel_selector_layout.addRow("Control Panel:", self.panel_selector)
+        layout.addLayout(panel_selector_layout)
+
+        # Separator
+        separator = QFrame()
+        separator.setFrameShape(QFrame.HLine)
+        separator.setFrameShadow(QFrame.Sunken)
+        layout.addWidget(separator)
+
+        # View options
+        view_options = QGroupBox("View Options")
+        view_layout = QVBoxLayout()
 
         # Overlay checkbox
         self.overlay_checkbox = QCheckBox("Show Overlays")
         self.overlay_checkbox.setChecked(True)
         self.overlay_checkbox.stateChanged.connect(self._on_overlay_toggle)
-        layout.addWidget(self.overlay_checkbox)
+        view_layout.addWidget(self.overlay_checkbox)
 
         # Threshold view checkbox (if enabled)
         if self.show_threshold:
             self.threshold_checkbox = QCheckBox("Show Threshold")
             self.threshold_checkbox.setChecked(True)
             self.threshold_checkbox.stateChanged.connect(self._on_threshold_toggle)
-            layout.addWidget(self.threshold_checkbox)
+            view_layout.addWidget(self.threshold_checkbox)
 
-        # Parameter panel toggle
-        self.param_panel_checkbox = QCheckBox("Detection Parameters")
-        self.param_panel_checkbox.setChecked(self.show_parameters)
-        self.param_panel_checkbox.stateChanged.connect(self._on_param_panel_toggle)
-        layout.addWidget(self.param_panel_checkbox)
+        view_options.setLayout(view_layout)
+        layout.addWidget(view_options)
 
-        # Stimulation panel toggle
-        self.stim_panel_checkbox = QCheckBox("Stimulation Controls")
-        self.stim_panel_checkbox.setChecked(self.show_stimulation)
-        self.stim_panel_checkbox.stateChanged.connect(self._on_stim_panel_toggle)
-        layout.addWidget(self.stim_panel_checkbox)
+        # Separator
+        separator2 = QFrame()
+        separator2.setFrameShape(QFrame.HLine)
+        separator2.setFrameShadow(QFrame.Sunken)
+        layout.addWidget(separator2)
 
+        # Parameter control panel (always create, visibility controlled by dropdown)
+        self.param_panel = self._create_parameter_panel()
+        self.param_panel.setVisible(False)  # Initially hidden (stimulation is default)
+        layout.addWidget(self.param_panel)
+
+        # Stimulation control panel (always create, visibility controlled by dropdown)
+        self.stim_panel = self._create_stimulation_panel()
+        self.stim_panel.setVisible(True)  # Initially visible (default)
+        layout.addWidget(self.stim_panel)
+
+        # Stretch to push everything to top
         layout.addStretch()
-        return controls
+
+        return panel
 
     def _create_image_panel(self, title: str, clickable: bool = False) -> QLabel:
         """
@@ -547,53 +582,14 @@ class LiveImageViewer(QMainWindow):
         if self.threshold_label:
             self.threshold_label.parent().setVisible(state == Qt.Checked)
 
-    def _on_param_panel_toggle(self, state):
-        """Handle detection parameter panel toggle."""
-        is_visible = (state == Qt.Checked)
-        self.param_panel.setVisible(is_visible)
-
-        # Force complete layout recalculation
-        # This is needed because Qt's layout sometimes doesn't properly
-        # recalculate space allocation for dynamically shown/hidden widgets
-        self._force_layout_update()
-
-    def _on_stim_panel_toggle(self, state):
-        """Handle stimulation control panel toggle."""
-        is_visible = (state == Qt.Checked)
-        self.stim_panel.setVisible(is_visible)
-
-        # Force complete layout recalculation
-        self._force_layout_update()
-
-    def _force_layout_update(self):
-        """
-        Force Qt to fully recalculate the layout.
-
-        This is necessary when dynamically showing/hiding widgets because:
-        - setVisible() alone doesn't trigger layout recalculation
-        - The layout needs to be invalidated and reactivated
-        - Size hints need to be recalculated
-        - Window geometry needs adjustment
-        """
-        # Get the main layout
-        layout = self.centralWidget().layout()
-
-        # Invalidate all cached layout information
-        layout.invalidate()
-
-        # Force recalculation of size constraints
-        self.centralWidget().updateGeometry()
-
-        # Activate the layout (recalculates geometry)
-        layout.activate()
-
-        # Adjust window size to fit new content
-        # This ensures the window resizes to show/hide panels properly
-        self.adjustSize()
-
-        # Force immediate repaint
-        self.centralWidget().update()
-        self.update()
+    def _on_panel_selection_changed(self, index):
+        """Handle control panel selection change from dropdown."""
+        if index == 0:  # Stimulation Controls
+            self.stim_panel.setVisible(True)
+            self.param_panel.setVisible(False)
+        elif index == 1:  # Detection Parameters
+            self.stim_panel.setVisible(False)
+            self.param_panel.setVisible(True)
 
     # ==================== Public API ====================
 

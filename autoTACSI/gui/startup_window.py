@@ -675,6 +675,12 @@ class StartupWindow(QMainWindow):
         # Enable start button if calibration is loaded
         can_start = self.calibration_file is not None and self.watch_folder is not None
 
+        # Debug output
+        print(f"[Startup] _update_start_button called:")
+        print(f"  calibration_file: {self.calibration_file}")
+        print(f"  watch_folder: {self.watch_folder}")
+        print(f"  can_start: {can_start}")
+
         self.start_btn.setEnabled(can_start)
 
         if can_start:
