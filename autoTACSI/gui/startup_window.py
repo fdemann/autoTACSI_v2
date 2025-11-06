@@ -603,32 +603,60 @@ class StartupWindow(QMainWindow):
 
     def _cleanup_calibration(self):
         """Clean up calibration resources."""
+        import gc
+
         # Prevent double-cleanup with a flag
         if hasattr(self, '_cleanup_in_progress') and self._cleanup_in_progress:
+            print("[Startup] Cleanup already in progress, skipping...")
             return
 
         self._cleanup_in_progress = True
 
         try:
+            print("[Startup] Starting calibration cleanup...")
+
             # Clean up worker thread
             if hasattr(self, '_calibration_worker') and self._calibration_worker is not None:
                 if self._calibration_worker.isRunning():
+                    print("[Startup] Waiting for worker thread to finish...")
                     self._calibration_worker.requestInterruption()
                     self._calibration_worker.wait(2000)
+
+                # Clear the worker's reference to the galvo before deleting the worker
+                if hasattr(self._calibration_worker, 'galvo'):
+                    self._calibration_worker.galvo = None
+
                 self._calibration_worker = None
 
             # Clean up galvo
             if hasattr(self, '_calibration_galvo') and self._calibration_galvo is not None:
+                print("[Startup] Closing galvo controller...")
                 self._calibration_galvo.close()
                 del self._calibration_galvo
                 self._calibration_galvo = None
 
             # Force release the singleton to ensure no stale references remain
             from autoTACSI.hardware.galvo_controller import GalvoController
+            print("[Startup] Forcing singleton release...")
             GalvoController.release_singleton()
+
+            # Force garbage collection to ensure the old instance is truly gone
+            print("[Startup] Running garbage collection...")
+            gc.collect()
+
+            # Verify singleton is actually None
+            if GalvoController._instance is not None:
+                print(f"[Startup] WARNING: Singleton still exists after cleanup: {GalvoController._instance}")
+                # Try one more time
+                GalvoController._instance = None
+                gc.collect()
+            else:
+                print("[Startup] ✓ Singleton successfully released")
 
         except Exception as e:
             print(f"[Startup] Warning: Error during calibration cleanup: {e}")
+            import traceback
+            traceback.print_exc()
         finally:
             self._cleanup_in_progress = False
 
