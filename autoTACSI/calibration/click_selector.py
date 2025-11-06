@@ -153,12 +153,21 @@ class ClickSelectorDialog(QDialog):
         # Image label
         self.image_label = ClickableImageLabel()
         self.image_label.clicked.connect(self._on_image_clicked)
+        self.image_label.setScaledContents(False)  # We'll handle scaling manually
         layout.addWidget(self.image_label, stretch=1)
 
-        # Convert numpy array to QPixmap
+        # Convert numpy array to QPixmap and scale to fit dialog
         qimage = self._numpy_to_qimage(image)
-        pixmap = QPixmap.fromImage(qimage)
-        self.image_label.setPixmap(pixmap)
+        self.original_pixmap = QPixmap.fromImage(qimage)
+
+        # Scale pixmap to fit in dialog while maintaining aspect ratio
+        # Leave room for instruction label, status label, and buttons (~200px)
+        max_display_size = (950, 600)
+        scaled_pixmap = self.original_pixmap.scaled(
+            max_display_size[0], max_display_size[1],
+            Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        self.image_label.setPixmap(scaled_pixmap)
         self.image_label.set_image_size(image.shape[1], image.shape[0])
 
         # Status label
@@ -216,6 +225,16 @@ class ClickSelectorDialog(QDialog):
     def get_position(self):
         """Return the selected position or None if cancelled."""
         return self._selected_position
+
+    def keyPressEvent(self, event):
+        """Handle keyboard events - accept on Enter/Return if point is selected."""
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            # Only accept if a point has been selected
+            if self._selected_position is not None and self.accept_button.isEnabled():
+                self.accept()
+                return
+        # Pass other events to parent
+        super().keyPressEvent(event)
 
 
 class DialogInvoker(QObject):
