@@ -595,11 +595,13 @@ class GalvoController:
         print("Continuous stimulation stopped: laser off, galvos centered")
     
     def safety_stop(self):
-        """Emergency stop - return to center and turn laser off."""
-        # Skip if already closed
-        if self._is_closed:
-            return
+        """
+        Emergency stop - return to center and turn laser off.
 
+        This method always attempts to make the hardware safe, regardless of
+        close() state. If tasks are already closed, the writes will fail but
+        the exception is caught and reported.
+        """
         try:
             # Turn off laser if task exists
             if self._laser_task:
@@ -794,11 +796,11 @@ class GalvoControllerSimulated(GalvoController):
         print(f"  [SIM] Continuous stimulation stopped: laser off, galvos centered")
 
     def safety_stop(self):
-        """Simulated safety stop."""
-        # Skip if already closed
-        if self._is_closed:
-            return
+        """
+        Simulated safety stop.
 
+        Always attempts to make hardware safe, regardless of close() state.
+        """
         self._current_position = (0.0, 0.0)
         self._laser_on = False
         print("  [SIM] Safety stop: galvos centered, laser off")
