@@ -14,11 +14,10 @@ setup(
         'opencv-python>=4.5.0',
         'matplotlib>=3.3.0',
         'tifffile>=2021.0.0',
-        'scikit-image>=0.18.0',
-        'pyyaml>=5.4.0',
         'pillow>=8.0.0',  # For image loading
         'watchdog>=2.1.0',  # For file watching
         'nidaqmx>=0.6.0',  # For NI-DAQ (galvo/laser control)
+        'PySide6>=6.0.0',  # For GUI (startup window and live viewer)
     ],
     extras_require={
         'micromanager': [
@@ -33,9 +32,10 @@ setup(
     python_requires='>=3.8',
     entry_points={
         'console_scripts': [
-            'autotacsi-test-detection=scripts.test_detection:main',
-            'autotacsi-test-live=scripts.test_live_detection:main',
-            'autotacsi-live=scripts.run_live_control:main',
+            'autotacsi=scripts.run_autotacsi:main',
+            'autotacsi-viewer=scripts.run_live_viewer:main',
+            'autotacsi-calibrate=scripts.calibrate_galvo:main',
+            'autotacsi-tune=scripts.test_live_detection_tune:main',
         ],
     },
 )
