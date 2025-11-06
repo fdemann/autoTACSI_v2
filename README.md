@@ -507,7 +507,7 @@ AutoTACSI v2 uses a **modular, decoupled architecture** that separates detection
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│  Script (run_live_control.py)                            │
+│  Script (run_autotacsi.py, run_live_viewer.py)          │
 │  - Lightweight entry point                               │
 │  - Parse args, create components, start system           │
 └────────────────────┬─────────────────────────────────────┘
@@ -527,28 +527,38 @@ AutoTACSI v2 uses a **modular, decoupled architecture** that separates detection
 │  - start_stimulation() / stop_stimulation()              │
 │  - set_target() / set_stim_interval()                    │
 │  - get_state() / get_tracked_bots()                      │
+│                                                           │
+│  NOTE: Pure orchestrator - NO hardware!                  │
 └───────┬──────────────────────────────┬───────────────────┘
         │                              │
-┌───────▼────────────────┐   ┌─────────▼─────────────────┐
-│ DetectionCoordinator   │   │ StimulationCoordinator    │
-│ (Image-Driven)         │   │ (Timer-Driven)            │
-├────────────────────────┤   ├───────────────────────────┤
-│ - FileWatcher          │   │ - Threading.Timer         │
-│ - On new image:        │   │ - Every N seconds:        │
-│   1. Load image        │   │   1. Get tracked bots     │
-│   2. Detect bots       │   │   2. Read stim voltages   │
-│   3. Calculate stim    │   │   3. Actuate galvo        │
-│   4. Update Master     │   │                           │
-└───────┬────────────────┘   └───────┬───────────────────┘
+┌───────▼────────────────┐   ┌─────────▼─────────────────────────┐
+│ DetectionCoordinator   │   │ StimulationCoordinator            │
+│ (Image-Driven)         │   │ (Timer-Driven + Hardware Owner)   │
+├────────────────────────┤   ├───────────────────────────────────┤
+│ - FileWatcher          │   │ - Creates & owns GalvoController  │
+│ - On new image:        │   │ - Threading.Timer                 │
+│   1. Load image        │   │ - Every N seconds:                │
+│   2. Detect bots       │   │   1. Get tracked bots             │
+│   3. Calculate stim    │   │   2. Read stim voltages           │
+│   4. Update Master     │   │   3. Actuate galvo                │
+│                        │   │                                   │
+│ NO hardware!           │   │ shutdown() closes galvo           │
+└───────┬────────────────┘   └───────┬───────────────────────────┘
         │                            │
-┌───────▼────────────────────────────▼───────────────────┐
-│  Base Layer (Pure Functions/Hardware)                  │
-│  - MicrobotDetector                                    │
-│  - StimulationController                               │
-│  - GalvoController (with safety enforcement)           │
-│  - GalvoTransform (calibration)                        │
-│  - FileWatcher                                         │
-└────────────────────────────────────────────────────────┘
+        │                    ┌───────▼───────────────────┐
+        │                    │  GalvoController          │
+        │                    │  (owned by Stim)          │
+        │                    │  - Safety enforcement     │
+        │                    │  - Singleton pattern      │
+        │                    └───────────────────────────┘
+        │
+┌───────▼──────────────────────────────────────────────────┐
+│  Base Layer (Pure Functions)                             │
+│  - MicrobotDetector                                      │
+│  - StimulationController                                 │
+│  - GalvoTransform (calibration)                          │
+│  - FileWatcher                                           │
+└──────────────────────────────────────────────────────────┘
 ```
 
 ### Key Architectural Changes (v2 Refactoring)
@@ -649,7 +659,7 @@ def stim_loop():
 ### Component Details
 
 #### MasterCoordinator
-**Role:** State machine and orchestration
+**Role:** State machine and orchestration (pure orchestrator - NO hardware!)
 
 **Responsibilities:**
 - Holds current system state (bots, images, flags)
@@ -658,9 +668,19 @@ def stim_loop():
 - Provides thread-safe state access
 - Enforces rules (e.g., can't stimulate without detection)
 
+**Important:** MasterCoordinator does NOT own hardware! It's a pure orchestrator that delegates to sub-coordinators.
+
 **API:**
 ```python
-coordinator = MasterCoordinator(detector, controller, galvo, calibration, target)
+# Create coordinator with hardware config (passed to StimulationCoordinator)
+hardware_config = {'device': 'Dev1', 'simulated': False}
+coordinator = MasterCoordinator(
+    detector=detector,
+    controller=controller,
+    hardware_config=hardware_config,  # ← Forwarded to StimulationCoordinator
+    calibration=calibration,
+    target=target
+)
 
 # Control
 coordinator.start_detection(folder="/path/to/watch")
@@ -675,6 +695,9 @@ coordinator.set_stim_interval(2.0)
 # State access
 state = coordinator.get_state()
 bots = coordinator.get_tracked_bots()
+
+# Cleanup (calls stim_coord.shutdown() which closes galvo)
+coordinator.shutdown()
 ```
 
 #### DetectionCoordinator
@@ -692,15 +715,20 @@ bots = coordinator.get_tracked_bots()
 **Phase 2:** Will use MicrobotTracker for multi-bot tracking
 
 #### StimulationCoordinator
-**Role:** Timer-driven stimulation
+**Role:** Timer-driven stimulation + Hardware owner
 
 **Responsibilities:**
+- **Creates and owns GalvoController** (the only component that uses it!)
 - Run independent timer loop (configurable interval)
 - Read current stimulation voltages from MasterCoordinator
 - Actuate galvo/laser when enabled
 - Support multiple modes (single bot, sequential, etc.)
+- Clean shutdown with galvo closure and singleton release
 
-**Key Feature:** Completely decoupled from image arrival rate!
+**Key Features:**
+- Completely decoupled from image arrival rate!
+- Owns hardware because it's the only component that uses `galvo.stimulate()`
+- Self-contained module with clear ownership model
 
 #### TrackedMicrobot
 **Role:** Stateful microbot object
@@ -750,6 +778,24 @@ class TrackedMicrobot:
 - Need clean shutdown sequence
 
 **Solution:** MasterCoordinator validates all state transitions
+
+#### Why StimulationCoordinator Owns the Galvo?
+
+**Architectural Principle:** *"Ownership by actual user"*
+
+**Analysis:**
+- DetectionCoordinator: No hardware usage → No hardware ownership
+- StimulationCoordinator: **Only component that calls `galvo.stimulate()`** → Should own galvo
+- MasterCoordinator: Pure orchestrator → No hardware ownership
+
+**Historical Context:**
+The original v2 refactoring (commit b0b4777) split the monolithic MasterCoordinator into three components for separation of concerns. At that time, galvo was pragmatically left in MasterCoordinator for easier migration. A later refactoring completed the vision by moving galvo ownership to StimulationCoordinator, where it's actually used.
+
+**Benefits:**
+- **Clear ownership:** Hardware owned by component that uses it
+- **Self-contained modules:** StimulationCoordinator is independently testable
+- **Pure orchestration:** MasterCoordinator has no hardware concerns
+- **Consistent pattern:** Matches CalibrationCoordinator (owns galvo because it uses it)
 
 ### Thread Safety
 
