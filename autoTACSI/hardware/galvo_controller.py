@@ -65,6 +65,21 @@ class GalvoController:
         cls._instance = instance
         return instance
 
+    @classmethod
+    def release_singleton(cls):
+        """
+        Forcefully release the singleton instance.
+
+        Use this with caution - only call this if you're certain the existing
+        instance has been properly closed and you need to create a new one.
+
+        This is a safety valve for situations where the normal cleanup process
+        may have left a stale reference.
+        """
+        if cls._instance is not None:
+            print("[GalvoController] Warning: Forcefully releasing singleton instance")
+        cls._instance = None
+
     def __init__(self, device="Dev1", x_channel=24, y_channel=25, laser_channel=8,
                  galvo_range=0.8, laser_max=5.0, default_power=0.1,
                  strict_mode=True, log_violations=True, violation_log_path="voltage_violations.log"):
