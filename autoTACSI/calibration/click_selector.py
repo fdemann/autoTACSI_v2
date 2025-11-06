@@ -1,7 +1,7 @@
 import numpy as np
 from pathlib import Path
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QApplication
-from PySide6.QtCore import Qt, QPoint, Signal
+from PySide6.QtCore import Qt, QPoint, Signal, QThread, QMetaObject, Q_ARG
 from PySide6.QtGui import QPixmap, QImage, QPainter, QPen, QColor
 from autoTACSI.utils.image_io import load_image
 
@@ -223,6 +223,9 @@ class ClickSelector:
         """
         Display image and wait for user to click on laser spot.
 
+        This method is thread-safe and will ensure the dialog is created on the main thread,
+        even if called from a background thread (required for macOS compatibility).
+
         Args:
             image_path: Path to TIFF image
 
@@ -238,6 +241,39 @@ class ClickSelector:
 
         # Create and show dialog
         print("  Waiting for click... (click on the laser spot in the displayed image)")
+
+        # Check if we're on the main thread
+        if QThread.currentThread() == self.app.thread():
+            # We're on the main thread - execute directly
+            return self._show_dialog_on_main_thread(image)
+        else:
+            # We're on a background thread - invoke on main thread
+            # Use a container to store the result since QMetaObject.invokeMethod doesn't return values
+            result_container = [None]
+
+            def show_dialog_wrapper():
+                result_container[0] = self._show_dialog_on_main_thread(image)
+
+            # Invoke on main thread and wait for completion
+            QMetaObject.invokeMethod(
+                self.app,
+                show_dialog_wrapper,
+                Qt.BlockingQueuedConnection
+            )
+
+            return result_container[0]
+
+    def _show_dialog_on_main_thread(self, image):
+        """
+        Internal method that creates and shows the dialog.
+        Must be called on the main thread.
+
+        Args:
+            image: Numpy array of the image
+
+        Returns:
+            tuple: (pixel_x, pixel_y) coordinates of click or None if cancelled
+        """
         dialog = ClickSelectorDialog(image)
         result = dialog.exec()
 
