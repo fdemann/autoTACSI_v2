@@ -137,7 +137,18 @@ class ClickSelectorDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Click on the Laser Spot")
         self.setModal(True)
-        self.resize(1000, 800)
+
+        # Get screen geometry to size dialog appropriately
+        app = QApplication.instance()
+        if app:
+            screen = app.primaryScreen()
+            screen_geometry = screen.availableGeometry()
+            # Use 90% of screen width and height for dialog
+            dialog_width = int(screen_geometry.width() * 0.9)
+            dialog_height = int(screen_geometry.height() * 0.9)
+            self.resize(dialog_width, dialog_height)
+        else:
+            self.resize(1800, 1200)  # Fallback size
 
         self._selected_position = None
 
@@ -153,12 +164,22 @@ class ClickSelectorDialog(QDialog):
         # Image label
         self.image_label = ClickableImageLabel()
         self.image_label.clicked.connect(self._on_image_clicked)
+        self.image_label.setScaledContents(False)  # We'll handle scaling manually
         layout.addWidget(self.image_label, stretch=1)
 
-        # Convert numpy array to QPixmap
+        # Convert numpy array to QPixmap and scale to fit dialog
         qimage = self._numpy_to_qimage(image)
-        pixmap = QPixmap.fromImage(qimage)
-        self.image_label.setPixmap(pixmap)
+        self.original_pixmap = QPixmap.fromImage(qimage)
+
+        # Scale pixmap to fit in dialog while maintaining aspect ratio
+        # Leave room for instruction label, status label, and buttons (~200px vertically, ~50px horizontally)
+        max_width = self.width() - 50
+        max_height = self.height() - 200
+        scaled_pixmap = self.original_pixmap.scaled(
+            max_width, max_height,
+            Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        self.image_label.setPixmap(scaled_pixmap)
         self.image_label.set_image_size(image.shape[1], image.shape[0])
 
         # Status label
@@ -172,6 +193,7 @@ class ClickSelectorDialog(QDialog):
         self.accept_button.setEnabled(False)
         self.accept_button.clicked.connect(self.accept)
         self.accept_button.setStyleSheet("font-size: 11pt; padding: 8px;")
+        self.accept_button.setDefault(True)  # Make this the default button (activated by Enter)
 
         cancel_button = QPushButton("Cancel")
         cancel_button.clicked.connect(self.reject)
@@ -215,6 +237,16 @@ class ClickSelectorDialog(QDialog):
     def get_position(self):
         """Return the selected position or None if cancelled."""
         return self._selected_position
+
+    def keyPressEvent(self, event):
+        """Handle keyboard events - accept on Enter/Return if point is selected."""
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            # Only accept if a point has been selected
+            if self._selected_position is not None and self.accept_button.isEnabled():
+                self.accept()
+                return
+        # Pass other events to parent
+        super().keyPressEvent(event)
 
 
 class DialogInvoker(QObject):
