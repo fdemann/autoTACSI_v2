@@ -1,7 +1,7 @@
 import numpy as np
 from pathlib import Path
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QApplication
-from PySide6.QtCore import Qt, QPoint, Signal
+from PySide6.QtCore import Qt, QPoint, Signal, QThread, QObject, QMutex, QWaitCondition
 from PySide6.QtGui import QPixmap, QImage, QPainter, QPen, QColor
 from autoTACSI.utils.image_io import load_image
 
@@ -210,6 +210,32 @@ class ClickSelectorDialog(QDialog):
         return self._selected_position
 
 
+class DialogInvoker(QObject):
+    """Helper class to invoke dialogs on the main thread via signals."""
+
+    # Signal to request showing a dialog on the main thread
+    show_dialog_requested = Signal(object)  # Emits the image array
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.result = None
+        self.mutex = QMutex()
+        self.wait_condition = QWaitCondition()
+
+        # Connect signal to slot - this ensures the slot runs on the object's thread (main thread)
+        self.show_dialog_requested.connect(self._show_dialog_slot, Qt.BlockingQueuedConnection)
+
+    def _show_dialog_slot(self, image):
+        """Slot that runs on the main thread to show the dialog."""
+        dialog = ClickSelectorDialog(image)
+        dialog_result = dialog.exec()
+
+        if dialog_result == QDialog.Accepted:
+            self.result = dialog.get_position()
+        else:
+            self.result = None
+
+
 class ClickSelector:
     """Display image and get user click coordinates using PySide6."""
 
@@ -219,9 +245,17 @@ class ClickSelector:
         if self.app is None:
             self.app = QApplication([])
 
+        # Create dialog invoker that lives on the main thread
+        self.dialog_invoker = DialogInvoker()
+        # Move to main thread if not already there
+        self.dialog_invoker.moveToThread(self.app.thread())
+
     def get_click_position(self, image_path):
         """
         Display image and wait for user to click on laser spot.
+
+        This method is thread-safe and will ensure the dialog is created on the main thread,
+        even if called from a background thread (required for macOS compatibility).
 
         Args:
             image_path: Path to TIFF image
@@ -238,6 +272,32 @@ class ClickSelector:
 
         # Create and show dialog
         print("  Waiting for click... (click on the laser spot in the displayed image)")
+
+        # Check if we're on the main thread
+        if QThread.currentThread() == self.app.thread():
+            # We're on the main thread - execute directly
+            return self._show_dialog_directly(image)
+        else:
+            # We're on a background thread - use signal to invoke on main thread
+            # Reset result
+            self.dialog_invoker.result = None
+
+            # Emit signal - this will block until the slot completes due to BlockingQueuedConnection
+            self.dialog_invoker.show_dialog_requested.emit(image)
+
+            return self.dialog_invoker.result
+
+    def _show_dialog_directly(self, image):
+        """
+        Internal method that creates and shows the dialog directly.
+        Must be called on the main thread.
+
+        Args:
+            image: Numpy array of the image
+
+        Returns:
+            tuple: (pixel_x, pixel_y) coordinates of click or None if cancelled
+        """
         dialog = ClickSelectorDialog(image)
         result = dialog.exec()
 
