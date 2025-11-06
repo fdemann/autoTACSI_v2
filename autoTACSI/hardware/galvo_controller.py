@@ -130,7 +130,8 @@ class GalvoController:
         self._current_position = (0.0, 0.0)
         self._laser_on = False
         self._is_emergency_stopped = False
-        
+        self._is_closed = False  # Track if close() has been called
+
         # Voltage history for debugging
         self._voltage_history: List[dict] = []
         self._max_history_size = 1000
@@ -595,11 +596,21 @@ class GalvoController:
     
     def safety_stop(self):
         """Emergency stop - return to center and turn laser off."""
+        # Skip if already closed
+        if self._is_closed:
+            return
+
         try:
-            self.laser_off()
-            # Use direct write to bypass checks (we NEED to get to center)
-            self._galvo_task.write([0.0, 0.0])
-            self._current_position = (0.0, 0.0)
+            # Turn off laser if task exists
+            if self._laser_task:
+                self._laser_task.write(0.0)
+                self._laser_on = False
+
+            # Center galvos if task exists
+            if self._galvo_task:
+                self._galvo_task.write([0.0, 0.0])
+                self._current_position = (0.0, 0.0)
+
             print("Safety stop: galvos centered, laser off")
         except Exception as e:
             print(f"Warning during safety stop: {e}")
@@ -643,23 +654,42 @@ class GalvoController:
         2. Closes DAQ tasks
         3. Uninstalls signal handlers
         4. Releases singleton so a new instance can be created
+
+        Note: This method is idempotent - safe to call multiple times.
         """
+        # Already closed - nothing to do
+        if self._is_closed:
+            return
+
+        self._is_closed = True
+
+        # Safety stop BEFORE closing tasks
         try:
             self.safety_stop()
-        except:
-            pass
+        except Exception as e:
+            print(f"Warning during safety stop: {e}")
 
+        # Close galvo task
         if self._galvo_task:
             try:
                 self._galvo_task.close()
-            except:
-                pass
+            except Exception as e:
+                # Ignore if already closed
+                if "already closed" not in str(e).lower():
+                    print(f"Warning closing galvo task: {e}")
+            finally:
+                self._galvo_task = None
 
+        # Close laser task
         if self._laser_task:
             try:
                 self._laser_task.close()
-            except:
-                pass
+            except Exception as e:
+                # Ignore if already closed
+                if "already closed" not in str(e).lower():
+                    print(f"Warning closing laser task: {e}")
+            finally:
+                self._laser_task = None
 
         # Uninstall signal handlers
         self._uninstall_signal_handlers()
@@ -694,6 +724,7 @@ class GalvoControllerSimulated(GalvoController):
         self._current_position = (0.0, 0.0)
         self._laser_on = False
         self._is_emergency_stopped = False
+        self._is_closed = False  # Track if close() has been called
         print(f"GalvoController (SIMULATED) initialized")
         print(f"  Galvo X: ao{self.x_channel} (±{self.galvo_range}V)")
         print(f"  Galvo Y: ao{self.y_channel} (±{self.galvo_range}V)")
@@ -764,6 +795,10 @@ class GalvoControllerSimulated(GalvoController):
 
     def safety_stop(self):
         """Simulated safety stop."""
+        # Skip if already closed
+        if self._is_closed:
+            return
+
         self._current_position = (0.0, 0.0)
         self._laser_on = False
         print("  [SIM] Safety stop: galvos centered, laser off")
@@ -774,7 +809,15 @@ class GalvoControllerSimulated(GalvoController):
 
         Even in simulation mode, properly releases the singleton and
         uninstalls signal handlers.
+
+        Note: This method is idempotent - safe to call multiple times.
         """
+        # Already closed - nothing to do
+        if self._is_closed:
+            return
+
+        self._is_closed = True
+
         self.safety_stop()
 
         # Uninstall signal handlers
