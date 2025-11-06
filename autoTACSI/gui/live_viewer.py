@@ -549,11 +549,19 @@ class LiveImageViewer(QMainWindow):
 
     def _on_param_panel_toggle(self, state):
         """Handle detection parameter panel toggle."""
-        self.param_panel.setVisible(state == Qt.Checked)
+        is_visible = (state == Qt.Checked)
+        self.param_panel.setVisible(is_visible)
+        # Force layout to recalculate when showing/hiding
+        self.param_panel.updateGeometry()
+        self.centralWidget().layout().update()
 
     def _on_stim_panel_toggle(self, state):
         """Handle stimulation control panel toggle."""
-        self.stim_panel.setVisible(state == Qt.Checked)
+        is_visible = (state == Qt.Checked)
+        self.stim_panel.setVisible(is_visible)
+        # Force layout to recalculate when showing/hiding
+        self.stim_panel.updateGeometry()
+        self.centralWidget().layout().update()
 
     # ==================== Public API ====================
 
