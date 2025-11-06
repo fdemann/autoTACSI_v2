@@ -552,16 +552,30 @@ class LiveImageViewer(QMainWindow):
         is_visible = (state == Qt.Checked)
         self.param_panel.setVisible(is_visible)
         # Force layout to recalculate when showing/hiding
-        self.param_panel.updateGeometry()
-        self.centralWidget().layout().update()
+        # Qt requires invalidate + activate to properly recompute layout
+        layout = self.centralWidget().layout()
+        layout.invalidate()
+        layout.activate()
+        # Force widget to update its geometry
+        self.centralWidget().updateGeometry()
+        # Process events to ensure layout changes are applied
+        from PySide6.QtCore import QCoreApplication
+        QCoreApplication.processEvents()
 
     def _on_stim_panel_toggle(self, state):
         """Handle stimulation control panel toggle."""
         is_visible = (state == Qt.Checked)
         self.stim_panel.setVisible(is_visible)
         # Force layout to recalculate when showing/hiding
-        self.stim_panel.updateGeometry()
-        self.centralWidget().layout().update()
+        # Qt requires invalidate + activate to properly recompute layout
+        layout = self.centralWidget().layout()
+        layout.invalidate()
+        layout.activate()
+        # Force widget to update its geometry
+        self.centralWidget().updateGeometry()
+        # Process events to ensure layout changes are applied
+        from PySide6.QtCore import QCoreApplication
+        QCoreApplication.processEvents()
 
     # ==================== Public API ====================
 
