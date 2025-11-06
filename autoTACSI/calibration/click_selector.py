@@ -172,6 +172,7 @@ class ClickSelectorDialog(QDialog):
         self.accept_button.setEnabled(False)
         self.accept_button.clicked.connect(self.accept)
         self.accept_button.setStyleSheet("font-size: 11pt; padding: 8px;")
+        self.accept_button.setDefault(True)  # Make this the default button (activated by Enter)
 
         cancel_button = QPushButton("Cancel")
         cancel_button.clicked.connect(self.reject)
