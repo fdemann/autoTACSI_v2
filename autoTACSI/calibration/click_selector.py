@@ -194,10 +194,17 @@ class ClickSelectorDialog(QDialog):
         if image.dtype != np.uint8:
             image = ((image - image.min()) / (image.max() - image.min()) * 255).astype(np.uint8)
 
+        # Ensure array is contiguous in memory (required for QImage)
+        if not image.flags['C_CONTIGUOUS']:
+            image = np.ascontiguousarray(image)
+
         height, width = image.shape
         bytes_per_line = width
 
-        return QImage(image.data, width, height, bytes_per_line, QImage.Format_Grayscale8)
+        # Create QImage and copy the data to prevent numpy array from being garbage collected
+        # Using .copy() ensures the QImage owns its data and isn't dependent on the numpy array
+        qimage = QImage(image.data, width, height, bytes_per_line, QImage.Format_Grayscale8)
+        return qimage.copy()
 
     def _on_image_clicked(self, x, y):
         """Handle image click."""
