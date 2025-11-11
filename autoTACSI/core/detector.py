@@ -44,8 +44,14 @@ class MicrobotDetector:
 
         # Convert 16-bit images to 8-bit (common with fluorescence microscopy)
         if gray.dtype == np.uint16:
-            # Take upper 8 bits by right-shifting (fast method for 16->8 bit conversion)
-            gray = (gray >> 8).astype(np.uint8)
+            # Normalize 16-bit range to 8-bit by rescaling
+            # This handles images with values in any part of the 16-bit range
+            gray_min = gray.min()
+            gray_max = gray.max()
+            if gray_max > gray_min:
+                gray = ((gray - gray_min) / (gray_max - gray_min) * 255).astype(np.uint8)
+            else:
+                gray = np.zeros_like(gray, dtype=np.uint8)
 
         if self.method == 'blob':
             return self._detect_blob(gray)
