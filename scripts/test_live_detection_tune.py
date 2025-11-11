@@ -326,10 +326,12 @@ class InteractiveTuningCoordinator:
         # 2. Binary threshold (if contour method)
         if self.params['method'] == 'contour':
             gray8 = display  # Already converted to uint8 above
+            print(f"[DEBUG] gray8 before threshold: min={gray8.min()}, max={gray8.max()}, dtype={gray8.dtype}")
             if self.params['threshold'] is not None:
                 _, binary = cv2.threshold(gray8, self.params['threshold'], 255, cv2.THRESH_BINARY)
             else:
                 _, binary = cv2.threshold(gray8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            print(f"[DEBUG] binary after threshold: min={binary.min()}, max={binary.max()}, unique values={np.unique(binary)}")
             axes[1].imshow(binary, cmap='gray')
             axes[1].set_title('Binary Threshold', fontsize=12)
         else:
