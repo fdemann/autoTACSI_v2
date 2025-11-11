@@ -25,8 +25,8 @@ class ImagePairBuffer:
         self,
         callback: Callable[[str, str], None],
         timeout: float = 5.0,
-        c1_suffix: str = "_c1",
-        c2_suffix: str = "_c2"
+        c1_suffix: str = "c1",
+        c2_suffix: str = "c2"
     ):
         """
         Initialize image pair buffer.
