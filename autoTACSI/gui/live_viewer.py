@@ -770,8 +770,9 @@ class LiveImageViewer(QMainWindow):
         painter.end()
 
         # Convert back to numpy
-        ptr = q_image.constBits()
-        arr = np.array(ptr).reshape(height, width, 3)
+        # Use bits() to get mutable pointer, then convert to bytes
+        ptr = q_image.bits()
+        arr = np.frombuffer(ptr, dtype=np.uint8).reshape(height, width, 3).copy()
         return arr
 
     def _update_image_panel(self, label: QLabel, image: np.ndarray):
