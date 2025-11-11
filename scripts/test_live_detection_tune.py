@@ -125,8 +125,8 @@ class InteractiveTuningCoordinator:
             if microbots:
                 self.detection_count += 1
                 bot = microbots[0]
-                bot_pos = (bot.center.x, bot.center.y)
-                
+                bot_pos = (bot.position.x, bot.position.y)
+
                 if self.controller and self.target:
                     stim_pixel = self.controller.calculate_stimulation_point(bot, self.target)
                 
@@ -227,7 +227,7 @@ class InteractiveTuningCoordinator:
         print(f"Initial detection: {len(initial_detections)} bot(s) found")
         if initial_detections:
             for i, bot in enumerate(initial_detections, 1):
-                print(f"  Bot {i}: center=({bot.center.x:.1f}, {bot.center.y:.1f}), radius={bot.radius:.1f}px")
+                print(f"  Bot {i}: position=({bot.position.x:.1f}, {bot.position.y:.1f}), radius={bot.radius:.1f}px")
         
         while True:
             # Detect with current parameters
@@ -346,7 +346,7 @@ class InteractiveTuningCoordinator:
             result = display.copy()
         
         for bot in microbots:
-            center = (int(bot.center.x), int(bot.center.y))
+            center = (int(bot.position.x), int(bot.position.y))
             radius = int(bot.radius)
             cv2.circle(result, center, radius, (0, 255, 0), 2)
             cv2.circle(result, center, 3, (0, 255, 0), -1)
@@ -395,7 +395,7 @@ class InteractiveTuningCoordinator:
             
             # Draw bots (blue circles)
             for bot in microbots:
-                center = (int(bot.center.x), int(bot.center.y))
+                center = (int(bot.position.x), int(bot.position.y))
                 radius = int(bot.radius)
                 cv2.circle(annotated, center, radius, (255, 0, 0), 2)
                 cv2.putText(annotated, "Bot", (center[0]-20, center[1]-radius-10),
@@ -444,7 +444,7 @@ class InteractiveTuningCoordinator:
                 stim_x = stim_pixel.x if stim_pixel else ""
                 stim_y = stim_pixel.y if stim_pixel else ""
                 f.write(f"{timestamp},{self.frame_count},1,"
-                       f"{bot.center.x},{bot.center.y},{bot.radius},{stim_x},{stim_y}\n")
+                       f"{bot.position.x},{bot.position.y},{bot.radius},{stim_x},{stim_y}\n")
         except Exception as e:
             self._log(f"Error saving log entry: {e}")
     
