@@ -22,13 +22,13 @@ class Position:
 @dataclass
 class Microbot:
     """Detected microbot with position and radius (single-frame detection result)."""
-    center: Position
+    position: Position
     radius: float
     confidence: float = 1.0
 
     def contains_point(self, point: Position) -> bool:
         """Check if point is inside microbot."""
-        return self.center.distance_to(point) <= self.radius
+        return self.position.distance_to(point) <= self.radius
 
 
 class TrackedMicrobot:
@@ -52,7 +52,7 @@ class TrackedMicrobot:
         self.id = bot_id
 
         # Current state (from detection)
-        self.position = detection.center
+        self.position = detection.position
         self.radius = detection.radius
         self.confidence = detection.confidence
 
@@ -74,7 +74,7 @@ class TrackedMicrobot:
             detection: New detection result
             frame_number: Current frame number
         """
-        self.position = detection.center
+        self.position = detection.position
         self.radius = detection.radius
         self.confidence = detection.confidence
         self.last_updated = time.time()

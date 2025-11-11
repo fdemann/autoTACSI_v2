@@ -15,11 +15,6 @@ class StimulationController:
         self.safety_margin = safety_margin
         self.min_distance = min_distance
 
-    def _get_position(self, microbot: Union[Microbot, TrackedMicrobot]) -> Position:
-        """Extract position from either Microbot or TrackedMicrobot."""
-        # TrackedMicrobot has .position, Microbot has .center
-        return getattr(microbot, 'position', getattr(microbot, 'center'))
-
     def calculate_stimulation_point(self,
                                    microbot: Union[Microbot, TrackedMicrobot],
                                    target: Position) -> Optional[Position]:
@@ -27,29 +22,28 @@ class StimulationController:
         Calculate where to point laser to move microbot toward target.
 
         Args:
-            microbot: Either Microbot (has .center) or TrackedMicrobot (has .position)
+            microbot: Microbot or TrackedMicrobot (both have .position)
             target: Target position
 
         Returns:
             Stimulation point position, or None if too close
         """
-        bot_pos = self._get_position(microbot)
-        distance = bot_pos.distance_to(target)
+        distance = microbot.position.distance_to(target)
         if distance < self.min_distance:
             return None
 
         # Direction from target to microbot (opposite of movement)
         direction = np.array([
-            bot_pos.x - target.x,
-            bot_pos.y - target.y
+            microbot.position.x - target.x,
+            microbot.position.y - target.y
         ])
         direction = direction / np.linalg.norm(direction)
 
         # Stimulation point on far edge
         stim_offset = direction * microbot.radius * self.safety_margin
         stim_point = Position(
-            x=bot_pos.x + stim_offset[0],
-            y=bot_pos.y + stim_offset[1]
+            x=microbot.position.x + stim_offset[0],
+            y=microbot.position.y + stim_offset[1]
         )
 
         return stim_point
@@ -62,7 +56,7 @@ class StimulationController:
         Calculate intermediate targets along a path.
 
         Args:
-            microbot: Either Microbot (has .center) or TrackedMicrobot (has .position)
+            microbot: Microbot or TrackedMicrobot (both have .position)
             waypoints: List of waypoint positions
             spacing: Distance between intermediate points
 
@@ -73,7 +67,7 @@ class StimulationController:
             return []
 
         trajectory = []
-        current = self._get_position(microbot)
+        current = microbot.position
 
         for waypoint in waypoints:
             distance = current.distance_to(waypoint)

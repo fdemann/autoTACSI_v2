@@ -158,9 +158,9 @@ class MicrobotDetector:
         keypoints = self.blob_detector.detect(gray)
         microbots = []
         for kp in keypoints:
-            center = Position(x=kp.pt[0], y=kp.pt[1])
+            position = Position(x=kp.pt[0], y=kp.pt[1])
             radius = kp.size / 2
-            microbots.append(Microbot(center=center, radius=radius))
+            microbots.append(Microbot(position=position, radius=radius))
         return microbots
     
     def _detect_contour(self, gray: np.ndarray) -> List[Microbot]:
@@ -187,7 +187,7 @@ class MicrobotDetector:
                 circularity = 4 * np.pi * area / (perimeter * perimeter)
 
             if self.debug_mode:
-                print(f"[DEBUG] Contour {i}: center=({x:.1f},{y:.1f}), radius={radius:.1f}px, "
+                print(f"[DEBUG] Contour {i}: position=({x:.1f},{y:.1f}), radius={radius:.1f}px, "
                       f"circularity={circularity:.3f}, area={area:.1f}")
 
             # Check radius
@@ -196,11 +196,11 @@ class MicrobotDetector:
                 if self.debug_mode:
                     print(f"  → REJECTED: radius out of range (need {self.min_radius}-{self.max_radius}px)")
                 continue
-            
+
             # Check circularity
             if circularity > self.circularity_threshold:
-                center = Position(x=x, y=y)
-                microbots.append(Microbot(center=center, radius=radius, confidence=circularity))
+                position = Position(x=x, y=y)
+                microbots.append(Microbot(position=position, radius=radius, confidence=circularity))
                 if self.debug_mode:
                     print(f"  → ACCEPTED ✓")
             else:
@@ -227,7 +227,7 @@ class MicrobotDetector:
         if circles is not None:
             circles = np.uint16(np.around(circles))
             for circle in circles[0, :]:
-                center = Position(x=float(circle[0]), y=float(circle[1]))
+                position = Position(x=float(circle[0]), y=float(circle[1]))
                 radius = float(circle[2])
-                microbots.append(Microbot(center=center, radius=radius))
+                microbots.append(Microbot(position=position, radius=radius))
         return microbots
