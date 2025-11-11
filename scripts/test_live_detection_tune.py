@@ -332,7 +332,7 @@ class InteractiveTuningCoordinator:
             else:
                 _, binary = cv2.threshold(gray8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             print(f"[DEBUG] binary after threshold: min={binary.min()}, max={binary.max()}, unique values={np.unique(binary)}")
-            axes[1].imshow(binary, cmap='gray')
+            axes[1].imshow(binary, cmap='gray', vmin=0, vmax=255)
             axes[1].set_title('Binary Threshold', fontsize=12)
         else:
             axes[1].imshow(display, cmap='gray')
