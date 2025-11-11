@@ -37,6 +37,19 @@ class TrackedMicrobot:
 
     Phase 1: Simple wrapper around detection results
     Phase 2: Will add full frame-to-frame tracking via MicrobotTracker
+
+    TODO: Design Confusion - Needs Review Before Phase 2
+    ----------------------------------------------------
+    Current implementation manually copies attributes (position, radius, confidence)
+    from Microbot to TrackedMicrobot. This creates maintenance burden and duplication.
+
+    Three potential solutions:
+    1. Inheritance: TrackedMicrobot(Microbot) - clean but dataclass complications
+    2. Composition with properties: Store _detection, expose via @property - cleaner
+    3. Keep current manual copying - simple but duplicative
+
+    Decision deferred until Phase 2 multi-bot tracking implementation.
+    For now: Keep working single-bot mode, accept technical debt.
     """
 
     def __init__(self, bot_id: int, detection: Microbot, target: Optional[Position] = None):
