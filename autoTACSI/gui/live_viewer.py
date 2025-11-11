@@ -95,7 +95,7 @@ class LiveImageViewer(QMainWindow):
     method_changed = Signal(str)  # Detection method ('blob', 'contour', 'hough')
     min_radius_changed = Signal(int)  # Minimum microbot radius (pixels)
     max_radius_changed = Signal(int)  # Maximum microbot radius (pixels)
-    threshold_changed = Signal(float)  # Threshold value (0-255, or None for auto)
+    threshold_changed = Signal(object)  # Threshold value (float 0-255, or None for auto)
     circularity_changed = Signal(float)  # Circularity threshold (0.0-1.0)
 
     # Qt signals for stimulation controls
@@ -410,6 +410,12 @@ class LiveImageViewer(QMainWindow):
         threshold_layout.addWidget(self.threshold_value_label)
         layout.addRow("Threshold:", threshold_container)
 
+        # Auto threshold checkbox
+        self.auto_threshold_checkbox = QCheckBox("Auto (Otsu)")
+        self.auto_threshold_checkbox.setChecked(False)
+        self.auto_threshold_checkbox.toggled.connect(self._on_auto_threshold_toggled)
+        layout.addRow("", self.auto_threshold_checkbox)
+
         # Circularity slider (for contour method)
         circularity_container = QWidget()
         circularity_layout = QHBoxLayout(circularity_container)
@@ -446,7 +452,23 @@ class LiveImageViewer(QMainWindow):
     def _on_threshold_changed(self, value: int):
         """Handle threshold slider change."""
         self.threshold_value_label.setText(f"{value}")
-        self.threshold_changed.emit(float(value))
+        # Only emit if auto threshold is not enabled
+        if not self.auto_threshold_checkbox.isChecked():
+            self.threshold_changed.emit(float(value))
+
+    def _on_auto_threshold_toggled(self, checked: bool):
+        """Handle auto threshold checkbox toggle."""
+        if checked:
+            # Disable slider and emit None for auto threshold
+            self.threshold_slider.setEnabled(False)
+            self.threshold_value_label.setText("Auto")
+            self.threshold_changed.emit(None)
+        else:
+            # Enable slider and emit current slider value
+            self.threshold_slider.setEnabled(True)
+            value = self.threshold_slider.value()
+            self.threshold_value_label.setText(f"{value}")
+            self.threshold_changed.emit(float(value))
 
     def _on_circularity_changed(self, value: int):
         """Handle circularity slider change."""
