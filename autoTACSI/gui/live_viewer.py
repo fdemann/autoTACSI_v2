@@ -745,7 +745,7 @@ class LiveImageViewer(QMainWindow):
 
             # Stimulation point (if present)
             if bot.stimulation_point:
-                stim_x, stim_y = int(bot.stimulation_point[0]), int(bot.stimulation_point[1])
+                stim_x, stim_y = int(bot.stimulation_point.x), int(bot.stimulation_point.y)
 
                 # Draw line from bot to stim point (yellow)
                 pen = QPen(QColor(255, 255, 0), 1, Qt.DashLine)
