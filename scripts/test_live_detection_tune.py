@@ -305,7 +305,13 @@ class InteractiveTuningCoordinator:
         
         # Convert to 8-bit for display
         if image.dtype == np.uint16:
-            display = (image >> 8).astype(np.uint8)
+            # Normalize 16-bit range to 8-bit by rescaling
+            img_min = image.min()
+            img_max = image.max()
+            if img_max > img_min:
+                display = ((image - img_min) / (img_max - img_min) * 255).astype(np.uint8)
+            else:
+                display = np.zeros_like(image, dtype=np.uint8)
         else:
             display = image.copy()
         
@@ -319,12 +325,14 @@ class InteractiveTuningCoordinator:
         
         # 2. Binary threshold (if contour method)
         if self.params['method'] == 'contour':
-            gray8 = display if display.dtype == np.uint8 else (display >> 8).astype(np.uint8)
+            gray8 = display  # Already converted to uint8 above
+            print(f"[DEBUG] gray8 before threshold: min={gray8.min()}, max={gray8.max()}, dtype={gray8.dtype}")
             if self.params['threshold'] is not None:
                 _, binary = cv2.threshold(gray8, self.params['threshold'], 255, cv2.THRESH_BINARY)
             else:
                 _, binary = cv2.threshold(gray8, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-            axes[1].imshow(binary, cmap='gray')
+            print(f"[DEBUG] binary after threshold: min={binary.min()}, max={binary.max()}, unique values={np.unique(binary)}")
+            axes[1].imshow(binary, cmap='gray', vmin=0, vmax=255)
             axes[1].set_title('Binary Threshold', fontsize=12)
         else:
             axes[1].imshow(display, cmap='gray')
@@ -370,7 +378,13 @@ class InteractiveTuningCoordinator:
         try:
             # Convert to 8-bit and color
             if image.dtype == np.uint16:
-                gray8 = (image >> 8).astype(np.uint8)
+                # Normalize 16-bit range to 8-bit by rescaling
+                img_min = image.min()
+                img_max = image.max()
+                if img_max > img_min:
+                    gray8 = ((image - img_min) / (img_max - img_min) * 255).astype(np.uint8)
+                else:
+                    gray8 = np.zeros_like(image, dtype=np.uint8)
             else:
                 gray8 = image if image.dtype == np.uint8 else image.astype(np.uint8)
             
