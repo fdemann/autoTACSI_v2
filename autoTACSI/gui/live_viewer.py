@@ -670,7 +670,10 @@ class LiveImageViewer(QMainWindow):
         # Update fluorescence panel (with overlays)
         fluor_display = fluor_img.copy()
         if self.overlay_enabled:
+            print(f"[LiveViewer] Overlays enabled - drawing on frame {self.frame_count}")
             fluor_display = self._draw_overlays(fluor_display, tracked_bots, target)
+        else:
+            print(f"[LiveViewer] Overlays DISABLED on frame {self.frame_count}")
         self._update_image_panel(self.fluor_label, fluor_display)
 
         # Update brightfield panel (no overlays)
@@ -703,11 +706,16 @@ class LiveImageViewer(QMainWindow):
         else:
             image_rgb = image.copy()
 
+        # Ensure contiguous and uint8
+        image_rgb = np.ascontiguousarray(image_rgb, dtype=np.uint8)
+
         # Convert to QImage for drawing
         height, width = image_rgb.shape[:2]
         bytes_per_line = 3 * width
+
+        # Create QImage from bytes - this ensures proper data ownership
         q_image = QImage(
-            image_rgb.data,
+            image_rgb.tobytes(),
             width,
             height,
             bytes_per_line,
@@ -716,6 +724,9 @@ class LiveImageViewer(QMainWindow):
 
         # Create painter
         painter = QPainter(q_image)
+        if not painter.isActive():
+            print("[LiveViewer] ERROR: QPainter failed to initialize!")
+            return image_rgb
         painter.setRenderHint(QPainter.Antialiasing)
 
         # Draw target (if present)
@@ -724,6 +735,7 @@ class LiveImageViewer(QMainWindow):
             painter.setPen(pen)
             size = 20
             x, y = int(target.x), int(target.y)
+            print(f"[LiveViewer] Drawing target at ({x}, {y})")
             # Draw crosshair
             painter.drawLine(x - size, y, x + size, y)
             painter.drawLine(x, y - size, x, y + size)
@@ -734,6 +746,7 @@ class LiveImageViewer(QMainWindow):
         for bot in tracked_bots:
             x, y = int(bot.position.x), int(bot.position.y)
             radius = int(bot.radius)
+            print(f"[LiveViewer] Drawing bot #{bot.id} at ({x}, {y}), radius={radius}")
 
             # Bot detection circle (cyan)
             pen = QPen(QColor(0, 255, 255), 2)
@@ -746,6 +759,7 @@ class LiveImageViewer(QMainWindow):
             # Stimulation point (if present)
             if bot.stimulation_point:
                 stim_x, stim_y = int(bot.stimulation_point.x), int(bot.stimulation_point.y)
+                print(f"[LiveViewer] Drawing stim point at ({stim_x}, {stim_y})")
 
                 # Draw line from bot to stim point (yellow)
                 pen = QPen(QColor(255, 255, 0), 1, Qt.DashLine)
@@ -770,10 +784,13 @@ class LiveImageViewer(QMainWindow):
         painter.end()
 
         # Convert back to numpy
-        # Use bits() to get mutable pointer, then convert to bytes
         ptr = q_image.bits()
-        arr = np.frombuffer(ptr, dtype=np.uint8).reshape(height, width, 3).copy()
-        return arr
+        if ptr is not None:
+            arr = np.frombuffer(ptr, dtype=np.uint8).reshape(height, width, 3).copy()
+            return arr
+        else:
+            # Fallback: return original image
+            return image_rgb
 
     def _update_image_panel(self, label: QLabel, image: np.ndarray):
         """
