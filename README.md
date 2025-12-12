@@ -84,6 +84,7 @@ autoTACSI_v2/
 │   │   ├── stimulation_coordinator.py # StimulationCoordinator (timer-based stimulation)
 │   │   ├── master_coordinator.py      # MasterCoordinator (state machine + orchestration)
 │   │   ├── tracker.py                 # MicrobotTracker (multi-bot tracking - Phase 2)
+│   │   ├── image_pair_buffer.py       # ImagePairBuffer (dual-channel pairing)
 │   │   └── live_debug_viewer.py       # LiveDebugViewer (matplotlib-based, legacy)
 │   │
 │   ├── gui/                           # PySide6 GUI components
@@ -99,20 +100,15 @@ autoTACSI_v2/
 └── scripts/                           # Executable scripts
     ├── run_autotacsi.py               # Main GUI application (recommended for most users)
     ├── run_live_viewer.py             # GUI viewer with CLI args (power users/automation)
-    ├── run_live_control.py            # Terminal-based interactive control
     ├── calibrate_galvo.py             # Galvo calibration routine
-    ├── test_detection.py              # Static image detection with interactive viz
-    ├── test_live_detection.py         # Live folder monitoring + detection
-    ├── test_live_detection_save.py    # Live detection with CSV logging
-    ├── test_live_detection_tune.py    # Interactive parameter tuning
-    └── test_signal_handling.py        # Test hardware safety signal handling
+    └── test_live_detection_tune.py    # Interactive parameter tuning
 ```
 
 ## Usage
 
 ### Choosing the Right Entry Point
 
-AutoTACSI provides **three main entry points** for different use cases:
+AutoTACSI provides **two main entry points** for different use cases:
 
 #### 1. `run_autotacsi.py` - GUI Application (Recommended for Most Users)
 
@@ -177,39 +173,14 @@ python scripts/run_live_viewer.py \
 
 ---
 
-#### 3. `run_live_control.py` - Terminal-Based Control
-
-**Best for:** Headless systems, SSH sessions, minimal GUI
-
-```bash
-python scripts/run_live_control.py \
-    --folder /path/to/nis \
-    --calibration calibration.json
-```
-
-**Features:**
-- No GUI, terminal-only
-- Interactive keyboard commands (s/i/t/q)
-- Status printed to console
-- Minimal resource usage
-
-**Use this when:**
-- Running on remote/headless system
-- SSH connection without X forwarding
-- Prefer terminal interface
-- Debugging or development
-
----
-
 **Summary:**
 
 | Entry Point | Interface | Configuration | Best For |
 |------------|-----------|---------------|----------|
 | `run_autotacsi.py` | GUI Menu + Viewer | Interactive (GUI) | First-time users, calibration workflow |
 | `run_live_viewer.py` | Viewer Only | CLI Arguments | Power users, automation, known configs |
-| `run_live_control.py` | Terminal | CLI Arguments | Headless systems, SSH, minimal GUI |
 
-**Note:** All three create the same underlying component architecture (MasterCoordinator → DetectionCoordinator + StimulationCoordinator). They differ only in how you configure and interact with the system.
+**Note:** Both entry points create the same underlying component architecture (MasterCoordinator → DetectionCoordinator + StimulationCoordinator). They differ only in how you configure and interact with the system.
 
 ---
 
@@ -247,15 +218,7 @@ python scripts/calibrate_galvo.py --folder /path/to/nis/output
 
 **Note:** Calibration now uses PySide6 dialogs instead of matplotlib for consistency with the main GUI.
 
-### 1. Test Detection on Static Images (No Hardware)
-
-Test detection parameters on a single image with interactive visualization:
-
-```bash
-python scripts/test_detection.py path/to/image.tif
-```
-
-### 2. Tune Detection Parameters Interactively
+### 1. Tune Detection Parameters Interactively
 
 Test detection on the first image in a folder, tune parameters, then process the rest:
 
@@ -268,55 +231,36 @@ This script:
 - Lets you adjust parameters interactively
 - Processes remaining images with tuned parameters
 
-### 3. Live Detection (Monitor Folder, No Galvo Control)
+### 2. Interactive Live Control (Recommended)
 
-Monitor a folder for new images and detect microbots in real-time:
-
-```bash
-python scripts/test_live_detection.py /path/to/watch/folder
-```
-
-### 4. Live Detection with CSV Logging
-
-Monitor folder, detect microbots, and save annotated images with CSV log:
-
-```bash
-python scripts/test_live_detection_save.py /path/to/watch/folder /path/to/output/folder
-```
-
-Creates:
-- Annotated images with detected microbots highlighted
-- CSV file with timestamps, frame numbers, and detection coordinates
-
-### 5. Interactive Live Control (Recommended)
-
-Run the new modular control system with interactive commands:
+Run the modular control system with the GUI viewer:
 
 ```bash
 # With real hardware
-python scripts/run_live_control.py \
+python scripts/run_autotacsi.py
+
+# OR use direct viewer with CLI arguments
+python scripts/run_live_viewer.py \
     --folder /path/to/nis/output \
     --calibration calibration.json
 
 # With simulated hardware (for testing)
-python scripts/run_live_control.py \
+python scripts/run_live_viewer.py \
     --folder /path/to/test/images \
-    --simulated
+    --simulated \
+    --tune-parameters
 ```
 
-**Interactive Commands:**
-- `s` - Toggle stimulation on/off
-- `i` - Change stimulation interval
-- `t` - Change target position
-- `q` - Quit cleanly
-
 **Key Features:**
-- Start detection immediately, enable stimulation when ready
+- Start detection immediately, enable stimulation when ready (GUI button)
 - Toggle stimulation on/off during experiment without restarting
 - Change stimulation rate independently of image acquisition rate
 - Safe shutdown with signal handling
+- Real-time parameter tuning via sliders
+- Click to set target position
+- Dual-channel display (fluorescence + brightfield)
 
-**Configuration Options:**
+**Configuration Options (run_live_viewer.py):**
 ```bash
 # Detection parameters
 --method {blob,contour,hough}  # Detection algorithm
@@ -326,55 +270,30 @@ python scripts/run_live_control.py \
 # Stimulation parameters
 --stim-interval 2.0            # Stimulate every N seconds
 --stim-duration 100            # Laser pulse duration (ms)
---auto-start-stim              # Auto-enable stimulation on startup
 
 # Target
 --target-x 512.0               # Target X position (pixels)
 --target-y 512.0               # Target Y position (pixels)
 
+# Display
+--show-stimulation             # Show stimulation points overlay
+--show-threshold               # Show binary threshold image
+--tune-parameters              # Enable parameter adjustment sliders
+
 # Files
 --pattern "*.tif"              # File pattern to watch
---keep-images                  # Don't delete images after processing
---log-folder /path/to/logs     # Save detection/stimulation logs
-```
-
-**Example Session:**
-```
-$ python scripts/run_live_control.py --folder /data/nis --calibration calibration.json
-
-✓ Calibration loaded
-✓ Detector created
-✓ Master coordinator created
-✓ Detection started
-
-Enter command (s/i/t/q): s
-✓ Stimulation started
-
-Current state:
-  Detection: RUNNING
-  Stimulation: RUNNING
-  Tracked bots: 1
-  Frames processed: 42
-  Stimulations delivered: 5
-
-Enter command (s/i/t/q): i
-Enter new interval (seconds): 5.0
-✓ Interval changed to 5.0s
-
-Enter command (s/i/t/q): s
-✓ Stimulation stopped
+--log-folder /path/to/logs     # Save detection/stimulation CSV logs
 ```
 
 ## Development Workflow
 
 The recommended workflow for developing with autoTACSI:
 
-1. **Test detection on static images** - Use `test_detection.py` to verify detection works
-2. **Tune parameters** - Use `test_live_detection_tune.py` for interactive parameter adjustment
-3. **Test live detection** - Use `test_live_detection.py` to verify folder monitoring works
-4. **Calibrate the galvo system** - Run `callibrate_galvo.py` to establish voltage-to-pixel mapping
-5. **Add galvo control** - Integrate hardware once detection is reliable and system is calibrated
-6. **Test & iterate** - Start with simulated hardware, then move to real galvo/laser
+1. **Tune parameters** - Use `test_live_detection_tune.py` for interactive parameter adjustment on test images
+2. **Calibrate the galvo system** - Run `calibrate_galvo.py` or use the GUI calibration workflow to establish voltage-to-pixel mapping
+3. **Test with simulated hardware** - Use `run_live_viewer.py --simulated` to verify detection and control logic
+4. **Test with real hardware** - Use `run_autotacsi.py` or `run_live_viewer.py` with calibration file
+5. **Test & iterate** - Adjust parameters, tune detection, refine stimulation strategy
 
 ## Detection Methods
 
@@ -835,6 +754,70 @@ return tracked_bots  # Multiple bots with persistent IDs
 ```
 
 **No other code changes needed!** The rest of the architecture already supports `List[TrackedMicrobot]`.
+
+## Advanced Features
+
+### Dual-Channel Support
+
+The system supports dual-channel imaging (fluorescence + brightfield) with automatic image pairing:
+
+- **ImagePairBuffer** - Automatically matches NIS image pairs with `_c1` and `_c2` suffixes
+- **Dual display** - Live viewer shows both channels side-by-side
+- **Timeout handling** - Unpaired images are handled gracefully
+- **Thread-safe buffering** - Safe concurrent image arrival
+
+Example NIS output pattern:
+```
+image_001_c1.tif  (fluorescence channel)
+image_001_c2.tif  (brightfield channel)
+```
+
+The system automatically pairs these and passes both to the detection coordinator.
+
+### CSV Logging
+
+When `--log-folder` is specified, the system logs comprehensive detection data:
+
+**Log Format:**
+```csv
+timestamp,frame_number,bot_id,position_x,position_y,target_x,target_y,stim_point_x,stim_point_y,stim_voltage_x,stim_voltage_y
+2025-12-12T14:23:45.123,1,1,512.5,487.3,500.0,500.0,506.2,493.7,0.15,-0.12
+```
+
+**Logged Data:**
+- Detection timestamps
+- Frame numbers
+- Microbot IDs and positions
+- Target positions
+- Stimulation points (pixels)
+- Galvo voltages
+
+### Threshold Visualization
+
+For parameter tuning, the system can display binary threshold images alongside the live feed:
+
+```bash
+python scripts/run_live_viewer.py \
+    --folder /path/to/images \
+    --show-threshold \
+    --tune-parameters
+```
+
+This shows the intermediate thresholding step used by contour detection, making it easier to tune threshold values.
+
+### Stimulation Modes
+
+StimulationCoordinator supports multiple modes:
+
+- **single** (default) - Stimulate only the first detected microbot
+- **sequential** - Rapidly stimulate all detected microbots in sequence
+
+```python
+# Change mode at runtime
+coordinator.set_stim_mode('sequential')
+```
+
+Phase 2 will add per-bot targeting and parallel multi-bot control.
 
 ## Image Format Support
 
