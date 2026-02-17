@@ -23,7 +23,7 @@ class Visualizer:
     def draw_microbot(self, image: np.ndarray, microbot: Microbot) -> np.ndarray:
         """Draw microbot on image."""
         image = image.copy()
-        center = (int(microbot.center.x), int(microbot.center.y))
+        center = (int(microbot.position.x), int(microbot.position.y))
         radius = int(microbot.radius)
         cv2.circle(image, center, radius, self.microbot_color, self.line_thickness)
         cv2.circle(image, center, 3, self.microbot_color, -1)
