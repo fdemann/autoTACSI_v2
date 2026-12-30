@@ -859,3 +859,7 @@ The system handles multiple image formats automatically:
 - Automated testing suite
 - Advanced calibration validation tools
 - Integration with Micro-Manager for stage control
+
+## Authors
+
+- **Friedrich Demann** ([@fdemann](https://github.com/fdemann)), MicroRobotic Bioengineering Lab

@@ -7,7 +7,7 @@ setup(
     name="autoTACSI",
     version="0.2.0",
     description="A platform for automating thermally activated cell-signal imaging microbots",
-    author="MicroRobotic Bioengineering Lab",
+    author="Friedrich Demann, MicroRobotic Bioengineering Lab",
     packages=find_packages(),
     install_requires=[
         'numpy>=1.20.0',

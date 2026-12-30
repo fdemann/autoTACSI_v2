@@ -2,11 +2,11 @@
 """
 autoTACSI v0.2
 A platform for automating thermally activated cell-signal imaging microbots
-MicroRobotic Bioengineering Lab, 2025
+Friedrich Demann, MicroRobotic Bioengineering Lab, 2025
 """
 
 __version__ = "0.2.0"
-__author__ = "MicroRobotic Bioengineering Lab"
+__author__ = "Friedrich Demann, MicroRobotic Bioengineering Lab"
 
 from .core import Position, Microbot, MicrobotDetector, StimulationController
 from .visualization import Visualizer
