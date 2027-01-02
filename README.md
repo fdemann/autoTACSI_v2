@@ -355,12 +355,12 @@ Hardware parameters are set in the `GalvoController`:
 from autoTACSI.hardware.galvo_controller import GalvoController
 
 galvo = GalvoController(
-    device_name="Dev1",
-    x_channel="ao0",
-    y_channel="ao1",
-    laser_channel="ao2",
-    simulate=False  # Set True for testing without hardware
+    device="Dev1",
+    x_channel=24,     # analog output channel numbers (ao24, ao25, ao8)
+    y_channel=25,
+    laser_channel=8
 )
+# For testing without hardware, use GalvoControllerSimulated() instead
 
 # For continuous laser control (e.g., during calibration)
 galvo.start_continuous(voltage_x=0.4, voltage_y=0.4, laser_power=0.02)
@@ -380,33 +380,42 @@ voltage_coords = transform.pixel_to_voltage((512, 512))
 
 ## Safety Features
 
-The `GalvoController` implements strict safety enforcement:
+> **Software is not a laser interlock.** If the process is killed (Task Manager
+> "End task", `kill -9`), crashes hard, or the computer loses power, no code runs
+> and the DAQ card may hold its last output voltage, leaving the laser **on**.
+> Use a hardware interlock or watchdog between the DAQ and the laser, keep an
+> emergency-stop or key switch within reach, and follow your local laser safety rules.
 
-### Voltage Violation Detection
-- **Galvo absolute max**: ±0.8V (raises `VoltageViolationError` if exceeded)
-- **Laser absolute max**: 5.0V (raises `VoltageViolationError` if exceeded)
-- All movements are checked before execution
-- Emergency stop triggered automatically on violations
+### Limits
+- **Galvos**: ±0.8V, **laser**: 0-5.0V. Anything outside raises `VoltageViolationError`
+  and triggers an emergency stop
+- **Pulse duration**: at most 1000 ms per pulse (`GalvoController.MAX_PULSE_MS`)
 
-### Safety Mechanisms
-- Voltage history tracking for debugging
-- Simulated mode for testing without hardware
-- Exception-based error handling (operations fail loudly rather than silently)
-- Input validation on all control commands
+### Shutdown
+- The laser is turned off and the galvos centered on normal exit, errors, Ctrl+C,
+  termination signals, closing a window, and closing the Windows console
+- `emergency_stop()` ends a running pulse and blocks all further output, from any
+  thread, until `reset_emergency_stop()` is called
+- If the DAQ rejects the "laser off" command, it is retried and a warning to switch the
+  laser off by hand is printed
+- During calibration the laser stays on until an image arrives, for at most 60 seconds per point
 
-Example safety-enforced usage:
+### Known limitation
+Stimulation continues at the last detected position if new images stop arriving.
+Stop stimulation before pausing image acquisition.
 
 ```python
-galvo = GalvoController(device_name="Dev1", simulate=False)
+from autoTACSI.hardware import GalvoController, VoltageViolationError
 
-try:
-    galvo.move_to(x=0.5, y=0.5)  # Safe - within bounds
-    galvo.laser_on(power=4.0)     # Safe - below 5.0V max
-    galvo.move_to(x=1.0, y=1.0)  # Raises VoltageViolationError!
-except VoltageViolationError as e:
-    print(f"Safety violation: {e}")
-    galvo.emergency_stop()
+with GalvoController(device="Dev1") as galvo:  # always made safe on exit
+    try:
+        galvo.stimulate((0.5, 0.5), duration=100, power=0.1)  # volts, ms, volts
+        galvo.move_to(1.0, 1.0)  # raises VoltageViolationError
+    except VoltageViolationError as e:
+        print(f"Safety violation: {e}")  # laser is already off
 ```
+
+Run the safety tests (no hardware needed) with `pytest tests`.
 
 ## Architecture
 

@@ -3,20 +3,28 @@ GalvoController - Hardware interface with STRICT SAFETY ENFORCEMENT.
 
 CRITICAL SAFETY FEATURES:
 - SINGLETON: Only one instance allowed (prevents DAQ conflicts)
-- Signal handlers: Emergency shutdown if terminal closes (SIGHUP, SIGTERM, SIGINT)
+- Shutdown handlers: outputs zeroed on Ctrl+C, termination, console close and exit
+- Latching emergency stop: no thread can turn the laser on again afterwards
+- Maximum pulse duration
 - Raises exceptions if voltage limits exceeded (doesn't silently clamp)
 - Emergency stop on any violation
 - Voltage history logging
 - Multiple safety check layers
 
+NOT covered (software cannot do this): a killed process, a hard crash or power
+loss. The DAQ may hold its last voltage. Use a hardware interlock.
+
 Hardware limits (DO NOT EXCEED):
 - Galvo X/Y: ±0.8V (exceeding damages mirrors!)
 - Laser: 0-5.0V (exceeding damages optics!)
 """
-import nidaqmx
-import time
+import atexit
+import math
 import signal
 import sys
+import threading
+
+import nidaqmx
 from typing import Tuple, Optional, List
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +49,7 @@ class GalvoController:
     # HARDWARE SAFETY LIMITS - DO NOT MODIFY
     GALVO_ABS_MAX = 0.8   # ±0.8V absolute maximum for galvos
     LASER_ABS_MAX = 5.0   # 5.0V absolute maximum for laser
+    MAX_PULSE_MS = 1000   # Longest single laser pulse in milliseconds
 
     def __new__(cls, *args, **kwargs):
         """
@@ -136,11 +145,14 @@ class GalvoController:
         self._voltage_history: List[dict] = []
         self._max_history_size = 1000
 
+        # Serializes DAQ writes between the GUI, stimulation and calibration
+        # threads. Reentrant because a signal handler can interrupt its holder.
+        self._io_lock = threading.RLock()
+        self._halt = threading.Event()  # Ends a pulse in progress
+
         # Signal handling for emergency shutdown
-        self._original_sigint = None
-        self._original_sigterm = None
-        self._original_sighup = None
-        self._signal_handlers_installed = False
+        self._original_handlers = {}
+        self._console_handler = None
 
         # Initialize hardware
         self._initialize()
@@ -152,6 +164,16 @@ class GalvoController:
     def _initialize(self):
         """Create and configure DAQ tasks."""
         try:
+            # Laser first: zero it before the galvos move, in case a previous
+            # crash left it on
+            self._laser_task = nidaqmx.Task()
+            self._laser_task.ao_channels.add_ao_voltage_chan(
+                f"{self.device}/ao{self.laser_channel}",
+                min_val=0.0,
+                max_val=self.laser_max
+            )
+            self.laser_off()
+
             # Create galvo task
             self._galvo_task = nidaqmx.Task()
             self._galvo_task.ao_channels.add_ao_voltage_chan(
@@ -164,19 +186,8 @@ class GalvoController:
                 min_val=-self.galvo_range,
                 max_val=self.galvo_range
             )
-            
-            # Create laser task
-            self._laser_task = nidaqmx.Task()
-            self._laser_task.ao_channels.add_ao_voltage_chan(
-                f"{self.device}/ao{self.laser_channel}",
-                min_val=0.0,
-                max_val=self.laser_max
-            )
-            
-            # Move to safe position
             self.move_to(0.0, 0.0)
-            self.laser_off()
-            
+
             print(f"GalvoController initialized: {self.device}")
             print(f"  Galvo X: ao{self.x_channel} (±{self.galvo_range}V)")
             print(f"  Galvo Y: ao{self.y_channel} (±{self.galvo_range}V)")
@@ -207,12 +218,12 @@ class GalvoController:
         violation_msg = []
         
         # Check X voltage
-        if abs(x) > self.galvo_range:
+        if not abs(x) <= self.galvo_range:  # also catches NaN
             violation = True
             violation_msg.append(f"X={x:.4f}V (limit: ±{self.galvo_range}V)")
         
         # Check Y voltage
-        if abs(y) > self.galvo_range:
+        if not abs(y) <= self.galvo_range:
             violation = True
             violation_msg.append(f"Y={y:.4f}V (limit: ±{self.galvo_range}V)")
         
@@ -253,7 +264,7 @@ class GalvoController:
         Raises:
             VoltageViolationError: If power exceeds limits and strict_mode=True
         """
-        if power < 0 or power > self.laser_max:
+        if not 0 <= power <= self.laser_max:  # also catches NaN
             error_msg = (
                 f"VOLTAGE VIOLATION in {operation}!\n"
                 f"  Requested laser power: {power:.4f}V (limit: 0-{self.laser_max}V)\n"
@@ -301,22 +312,76 @@ class GalvoController:
         print("!" * 60)
         print(error_msg)
         print("!" * 60)
-        
+        self.emergency_stop()
+
+    # ---- Hardware access: the ONLY places that touch the DAQ outputs ----
+
+    def _write_galvo(self, x: float, y: float):
+        self._galvo_task.write([x, y])
+
+    def _write_laser(self, volts: float):
+        self._laser_task.write(volts)
+
+    def _require_ready(self):
+        """Refuse to drive outputs once stopped or closed (call with lock held)."""
+        if self._is_emergency_stopped:
+            raise RuntimeError("Controller is emergency stopped!")
+        if self._is_closed:
+            raise RuntimeError("Controller is closed!")
+
+    def _zero_outputs(self) -> bool:
+        """
+        Laser to 0V, then galvos to center. Never raises.
+
+        The two are independent: a laser failure does not skip the galvos.
+
+        Returns:
+            True only if every open output accepted the write.
+        """
+        ok = True
+        with self._io_lock:
+            if self._laser_task is not None:
+                for attempt in range(3):
+                    try:
+                        self._write_laser(0.0)
+                        self._laser_on = False
+                        break
+                    except Exception as e:
+                        print(f"Error turning laser off (attempt {attempt + 1}/3): {e}")
+                else:
+                    ok = False
+                    print("!" * 70)
+                    print("!!! LASER MAY STILL BE ON - SWITCH IT OFF AT THE LASER ITSELF !!!")
+                    print("!" * 70)
+
+            if self._galvo_task is not None:
+                try:
+                    self._write_galvo(0.0, 0.0)
+                    self._current_position = (0.0, 0.0)
+                except Exception as e:
+                    ok = False
+                    print(f"Error centering galvos: {e}")
+        return ok
+
+    def emergency_stop(self) -> bool:
+        """
+        Laser off, galvos centered, and refuse all further output.
+
+        Ends any pulse in progress. Callable from any thread. Stays in effect
+        until reset_emergency_stop() is called.
+
+        Returns:
+            True if the hardware accepted the shutdown.
+        """
+        # Set before taking the lock, so no other thread can turn the laser
+        # back on after the outputs are zeroed.
         self._is_emergency_stopped = True
-        
-        try:
-            # Turn off laser immediately
-            if self._laser_task:
-                self._laser_task.write(0.0)
-            
-            # Return galvos to center
-            if self._galvo_task:
-                self._galvo_task.write([0.0, 0.0])
-            
+        self._halt.set()
+        ok = self._zero_outputs()
+        if ok:
             print("Emergency stop executed: laser off, galvos centered")
-        except Exception as e:
-            print(f"Error during emergency stop: {e}")
-    
+        return ok
+
     def _record_voltage(self, x: float, y: float, laser: float, operation: str):
         """Record voltage in history for debugging."""
         self._voltage_history.append({
@@ -332,96 +397,74 @@ class GalvoController:
             self._voltage_history.pop(0)
 
     def _signal_handler(self, signum, frame):
-        """
-        CRITICAL: Emergency hardware shutdown when process receives termination signal.
-
-        This handles terminal close (SIGHUP), kill commands (SIGTERM), and Ctrl+C (SIGINT).
-        It's essential for preventing the laser from staying on if the program terminates
-        unexpectedly.
-
-        Three-level safety fallback:
-        1. Try safety_stop() - standard emergency shutdown
-        2. Try direct laser off + galvo center
-        3. Exit process
-
-        Args:
-            signum: Signal number
-            frame: Current stack frame (unused)
-        """
-        signal_name = signal.Signals(signum).name
-        print(f"\n\n{'!'*70}")
-        print(f"!!! CRITICAL: Signal {signal_name} received !!!")
-        print(f"!!! Executing emergency hardware shutdown !!!")
-        print(f"{'!'*70}\n")
-
-        try:
-            # First attempt: Use safety_stop (turns off laser, centers galvos)
-            self.safety_stop()
-            print("✓ Emergency shutdown completed via safety_stop()")
-        except Exception as e:
-            print(f"✗ safety_stop() failed: {e}")
-            print("Attempting direct hardware shutdown...")
-
-            # Second attempt: Direct DAQ writes
-            try:
-                if self._laser_task:
-                    self._laser_task.write(0.0)
-                    print("✓ Laser turned OFF (direct write)")
-
-                if self._galvo_task:
-                    self._galvo_task.write([0.0, 0.0])
-                    print("✓ Galvos centered (direct write)")
-
-                print("✓ Emergency hardware reset completed")
-            except Exception as e2:
-                print(f"✗ CRITICAL: Direct hardware shutdown failed: {e2}")
-                print("!!! WARNING: Hardware may not be in safe state !!!")
-
-        print("\nExiting due to signal...")
-        print("="*70)
-        sys.exit(0)
+        """Emergency hardware shutdown on a termination signal, then exit."""
+        print(f"\n!!! Signal {signal.Signals(signum).name} received - emergency hardware shutdown !!!")
+        ok = self.emergency_stop()
+        sys.exit(0 if ok else 1)
 
     def _install_signal_handlers(self):
         """
-        Install signal handlers for emergency shutdown.
+        Install handlers for every way the OS lets us react to termination.
 
         Called automatically during __init__() after hardware is initialized.
-        Saves original handlers so they can be restored on close().
+        Signals that do not exist on this platform are skipped (Windows has no
+        SIGHUP). Nothing can react to SIGKILL / Task Manager "End task" /
+        power loss: that needs a hardware interlock.
         """
-        if self._signal_handlers_installed:
-            return
+        for name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'):
+            signum = getattr(signal, name, None)
+            if signum is None:
+                continue
+            try:
+                self._original_handlers[signum] = signal.signal(signum, self._signal_handler)
+            except Exception as e:
+                print(f"[GalvoController] Warning: Could not install {name} handler: {e}")
 
+        # Normal interpreter exit, including sys.exit() and uncaught exceptions
+        atexit.register(self.close)
+
+        if sys.platform == 'win32':
+            self._install_windows_console_handler()
+
+        installed = ', '.join(signal.Signals(s).name for s in self._original_handlers)
+        print(f"[GalvoController] Shutdown handlers active: {installed or 'NONE'}")
+
+    def _install_windows_console_handler(self):
+        """Closing the console window on Windows raises no usable Python signal."""
         try:
-            print("[GalvoController] Installing emergency shutdown signal handlers...")
-            self._original_sigint = signal.signal(signal.SIGINT, self._signal_handler)
-            self._original_sigterm = signal.signal(signal.SIGTERM, self._signal_handler)
-            self._original_sighup = signal.signal(signal.SIGHUP, self._signal_handler)
-            self._signal_handlers_installed = True
-            print("[GalvoController] ✓ Signal handlers active (SIGINT, SIGTERM, SIGHUP)")
+            import ctypes
+            from ctypes import wintypes
+
+            CTRL_CLOSE, CTRL_LOGOFF, CTRL_SHUTDOWN = 2, 5, 6
+
+            def on_console_event(event):
+                if event in (CTRL_CLOSE, CTRL_LOGOFF, CTRL_SHUTDOWN):
+                    self.emergency_stop()
+                return False  # let Windows continue with the default action
+
+            handler_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+            handler = handler_type(on_console_event)
+            if not ctypes.windll.kernel32.SetConsoleCtrlHandler(handler, True):
+                raise ctypes.WinError()
+            self._console_handler = handler  # keep alive while registered
         except Exception as e:
-            print(f"[GalvoController] ⚠ Warning: Could not install signal handlers: {e}")
+            print(f"[GalvoController] Warning: Could not install console-close handler: {e}")
 
     def _uninstall_signal_handlers(self):
-        """
-        Restore original signal handlers.
+        """Restore the handlers that were active before this controller."""
+        atexit.unregister(self.close)
+        for signum, original in self._original_handlers.items():
+            try:
+                if original is not None:
+                    signal.signal(signum, original)
+            except Exception as e:
+                print(f"[GalvoController] Warning: Could not restore signal handler: {e}")
+        self._original_handlers = {}
 
-        Called automatically during close() to return signal handling to
-        the state before GalvoController was created.
-        """
-        if not self._signal_handlers_installed:
-            return
-
-        try:
-            if self._original_sigint is not None:
-                signal.signal(signal.SIGINT, self._original_sigint)
-            if self._original_sigterm is not None:
-                signal.signal(signal.SIGTERM, self._original_sigterm)
-            if self._original_sighup is not None:
-                signal.signal(signal.SIGHUP, self._original_sighup)
-            self._signal_handlers_installed = False
-            print("[GalvoController] Signal handlers restored")
-        except Exception as e:
-            print(f"[GalvoController] ⚠ Warning: Could not restore signal handlers: {e}")
+        if self._console_handler is not None:
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(self._console_handler, False)
+            self._console_handler = None
 
     def move_to(self, x: float, y: float):
         """
@@ -434,18 +477,12 @@ class GalvoController:
         Raises:
             VoltageViolationError: If voltages exceed safe limits (strict mode)
         """
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot move galvos.")
-        
-        # SAFETY CHECK
-        x, y = self._check_galvo_voltage(x, y, "move_to")
-        
-        # Record voltage
-        self._record_voltage(x, y, 0.0, "move_to")
-        
-        # Write to galvos
-        self._galvo_task.write([x, y])
-        self._current_position = (x, y)
+        with self._io_lock:
+            self._require_ready()
+            x, y = self._check_galvo_voltage(x, y, "move_to")
+            self._record_voltage(x, y, 0.0, "move_to")
+            self._write_galvo(x, y)
+            self._current_position = (x, y)
     
     def laser_on(self, power: Optional[float] = None):
         """
@@ -457,31 +494,44 @@ class GalvoController:
         Raises:
             VoltageViolationError: If power exceeds safe limits (strict mode)
         """
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot turn laser on.")
-        
         if power is None:
             power = self.default_power
-        
-        # SAFETY CHECK
-        power = self._check_laser_voltage(power, "laser_on")
-        
-        # Record voltage
-        x, y = self._current_position
-        self._record_voltage(x, y, power, "laser_on")
-        
-        # Write to laser
-        self._laser_task.write(power)
-        self._laser_on = True
+
+        with self._io_lock:
+            self._require_ready()
+            power = self._check_laser_voltage(power, "laser_on")
+            x, y = self._current_position
+            self._record_voltage(x, y, power, "laser_on")
+            self._laser_on = True  # before the write: assume on if it fails
+            self._write_laser(power)
     
     def laser_off(self):
-        """Turn laser off."""
-        # Record voltage
-        x, y = self._current_position
-        self._record_voltage(x, y, 0.0, "laser_off")
-        
-        self._laser_task.write(0.0)
-        self._laser_on = False
+        """
+        Turn laser off. If the write fails, emergency stop (which retries) and raise.
+        """
+        with self._io_lock:
+            if self._laser_task is None:
+                return  # closed: close() already turned it off
+            x, y = self._current_position
+            self._record_voltage(x, y, 0.0, "laser_off")
+            try:
+                self._write_laser(0.0)
+                self._laser_on = False
+            except Exception:
+                self.emergency_stop()
+                raise
+
+    def _fire(self, duration: float, power: Optional[float]):
+        """One laser pulse at the current position; the laser is always turned off."""
+        try:
+            self.laser_on(power)
+            self._halt.wait(duration / 1000.0)  # returns early on emergency stop
+        finally:
+            self.laser_off()
+
+    def _check_duration(self, duration: float):
+        if not (math.isfinite(duration) and 0 < duration <= self.MAX_PULSE_MS):
+            raise ValueError(f"Pulse duration {duration}ms outside 0-{self.MAX_PULSE_MS}ms")
     
     def stimulate(self, position: Tuple[float, float], duration: float = 100, 
                   power: Optional[float] = None):
@@ -497,25 +547,16 @@ class GalvoController:
         Raises:
             VoltageViolationError: If voltages exceed safe limits (strict mode)
         """
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot stimulate.")
-        
+        self._check_duration(duration)
         x, y = position
         
         # Move to position (includes safety check)
         self.move_to(x, y)
         
         # Small delay to let galvos settle
-        time.sleep(0.001)
-        
-        # Turn laser on (includes safety check)
-        self.laser_on(power)
-        
-        # Wait for duration
-        time.sleep(duration / 1000.0)
-        
-        # Turn laser off
-        self.laser_off()
+        self._halt.wait(0.001)
+
+        self._fire(duration, power)
     
     def pulse(self, duration: float = 100, power: Optional[float] = None):
         """
@@ -528,12 +569,8 @@ class GalvoController:
         Raises:
             VoltageViolationError: If power exceeds safe limits (strict mode)
         """
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot pulse.")
-        
-        self.laser_on(power)
-        time.sleep(duration / 1000.0)
-        self.laser_off()
+        self._check_duration(duration)
+        self._fire(duration, power)
 
     #continous laser stim / turn laser on and leave on - mostly used for callibration
     def start_continuous(self, voltage_x, voltage_y, laser_power):
@@ -549,28 +586,14 @@ class GalvoController:
         Raises:
             VoltageViolationError: If voltages exceed safe limits (strict mode)
         """
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot start continuous.")
-
         # Scale laser power from 0-1 to 0-laser_max volts
         power_volts = laser_power * self.laser_max
 
-        # SAFETY CHECK - validate galvo voltages
-        voltage_x, voltage_y = self._check_galvo_voltage(voltage_x, voltage_y, "start_continuous")
-
-        # SAFETY CHECK - validate laser power
-        power_volts = self._check_laser_voltage(power_volts, "start_continuous")
-
-        # Record voltage
-        self._record_voltage(voltage_x, voltage_y, power_volts, "start_continuous")
-
-        # Move galvos to position
-        self._galvo_task.write([voltage_x, voltage_y])
-        self._current_position = (voltage_x, voltage_y)
-
-        # Turn laser on at specified power
-        self._laser_task.write(power_volts)
-        self._laser_on = True
+        with self._io_lock:
+            # Validate the power before anything moves
+            power_volts = self._check_laser_voltage(power_volts, "start_continuous")
+            self.move_to(voltage_x, voltage_y)
+            self.laser_on(power_volts)
 
         print(f"Continuous stimulation started: position=({voltage_x:.3f}V, {voltage_y:.3f}V), "
               f"laser={power_volts:.3f}V ({laser_power:.1%})")
@@ -578,50 +601,36 @@ class GalvoController:
     def stop_continuous(self):
         """
         Stop continuous stimulation - turn off laser and return galvos to center.
-        This is essentially the same as safety_stop() but with explicit naming
-        for calibration workflows.
+
+        Raises:
+            RuntimeError: If the hardware did not accept the shutdown
         """
-        # Record voltage
         self._record_voltage(0.0, 0.0, 0.0, "stop_continuous")
+        if not self.safety_stop():
+            self.emergency_stop()
+            raise RuntimeError("Could not confirm laser off / galvos centered!")
 
-        # Turn off laser
-        self._laser_task.write(0.0)
-        self._laser_on = False
-
-        # Return galvos to center
-        self._galvo_task.write([0.0, 0.0])
-        self._current_position = (0.0, 0.0)
-
-        print("Continuous stimulation stopped: laser off, galvos centered")
-    
-    def safety_stop(self):
+    def safety_stop(self) -> bool:
         """
-        Emergency stop - return to center and turn laser off.
+        Turn laser off and return to center, without blocking further use.
 
-        This method always attempts to make the hardware safe, regardless of
-        close() state. If tasks are already closed, the writes will fail but
-        the exception is caught and reported.
+        Use emergency_stop() when nothing may turn the laser on again.
+
+        Returns:
+            True if the hardware accepted the shutdown (failures are printed).
         """
-        try:
-            # Turn off laser if task exists
-            if self._laser_task:
-                self._laser_task.write(0.0)
-                self._laser_on = False
-
-            # Center galvos if task exists
-            if self._galvo_task:
-                self._galvo_task.write([0.0, 0.0])
-                self._current_position = (0.0, 0.0)
-
+        ok = self._zero_outputs()
+        if ok:
             print("Safety stop: galvos centered, laser off")
-        except Exception as e:
-            print(f"Warning during safety stop: {e}")
-    
+        return ok
+
     def reset_emergency_stop(self):
         """Reset emergency stop state (use with caution!)."""
         print("Resetting emergency stop state...")
+        if not self.safety_stop():
+            raise RuntimeError("Hardware did not accept a safe state; staying stopped.")
+        self._halt.clear()
         self._is_emergency_stopped = False
-        self.safety_stop()
         print("Emergency stop reset. Controller ready.")
     
     def get_position(self) -> Tuple[float, float]:
@@ -659,48 +668,34 @@ class GalvoController:
 
         Note: This method is idempotent - safe to call multiple times.
         """
-        # Already closed - nothing to do
-        if self._is_closed:
-            return
+        with self._io_lock:
+            if self._is_closed:
+                return
 
-        self._is_closed = True
-
-        # Safety stop BEFORE closing tasks
-        try:
+            # Block further output first, then make safe, then release
+            self._is_closed = True
+            self._halt.set()
             self.safety_stop()
-        except Exception as e:
-            print(f"Warning during safety stop: {e}")
+            self._close_tasks()
 
-        # Close galvo task
-        if self._galvo_task:
-            try:
-                self._galvo_task.close()
-            except Exception as e:
-                # Ignore if already closed
-                if "already closed" not in str(e).lower():
-                    print(f"Warning closing galvo task: {e}")
-            finally:
-                self._galvo_task = None
-
-        # Close laser task
-        if self._laser_task:
-            try:
-                self._laser_task.close()
-            except Exception as e:
-                # Ignore if already closed
-                if "already closed" not in str(e).lower():
-                    print(f"Warning closing laser task: {e}")
-            finally:
-                self._laser_task = None
-
-        # Uninstall signal handlers
         self._uninstall_signal_handlers()
 
         # Release singleton instance
         GalvoController._instance = None
 
         print("GalvoController closed (singleton released)")
-    
+
+    def _close_tasks(self):
+        """Release the DAQ tasks."""
+        for name in ('_laser_task', '_galvo_task'):
+            task = getattr(self, name)
+            setattr(self, name, None)
+            if task is not None:
+                try:
+                    task.close()
+                except Exception as e:
+                    print(f"Warning closing {name}: {e}")
+
     def __enter__(self):
         """Context manager support."""
         return self
@@ -717,115 +712,26 @@ class GalvoController:
             pass
 
 
-# Simulation version
 class GalvoControllerSimulated(GalvoController):
-    """Simulated galvo controller for testing without hardware."""
-    
+    """
+    Simulated galvo controller for testing without hardware.
+
+    Only the DAQ access is replaced, so simulation runs the same safety code
+    as the real controller.
+    """
+
     def _initialize(self):
-        """Mock initialization."""
-        self._current_position = (0.0, 0.0)
-        self._laser_on = False
-        self._is_emergency_stopped = False
-        self._is_closed = False  # Track if close() has been called
-        print(f"GalvoController (SIMULATED) initialized")
-        print(f"  Galvo X: ao{self.x_channel} (±{self.galvo_range}V)")
-        print(f"  Galvo Y: ao{self.y_channel} (±{self.galvo_range}V)")
-        print(f"  Laser: ao{self.laser_channel} (0-{self.laser_max}V)")
-        print(f"  Safety mode: {'STRICT' if self.strict_mode else 'WARNING ONLY'}")
-    
-    def move_to(self, x: float, y: float):
-        """Simulate galvo movement (still enforces safety checks!)."""
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot move galvos.")
-        
-        # SAFETY CHECK (even in simulation!)
-        x, y = self._check_galvo_voltage(x, y, "move_to [SIM]")
-        
-        self._current_position = (x, y)
-        self._record_voltage(x, y, 0.0, "move_to [SIM]")
-        print(f"  [SIM] Move galvo to ({x:.3f}V, {y:.3f}V)")
-    
-    def laser_on(self, power: Optional[float] = None):
-        """Simulate laser on (still enforces safety checks!)."""
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot turn laser on.")
-        
-        if power is None:
-            power = self.default_power
-        
-        # SAFETY CHECK (even in simulation!)
-        power = self._check_laser_voltage(power, "laser_on [SIM]")
-        
-        self._laser_on = True
-        x, y = self._current_position
-        self._record_voltage(x, y, power, "laser_on [SIM]")
-        print(f"  [SIM] Laser ON at {power:.3f}V")
-    
-    def laser_off(self):
-        """Simulate laser off."""
-        self._laser_on = False
-        x, y = self._current_position
-        self._record_voltage(x, y, 0.0, "laser_off [SIM]")
-        print(f"  [SIM] Laser OFF")
+        """No DAQ tasks; placeholders mark the outputs as open."""
+        self._laser_task = self._galvo_task = object()
+        self.laser_off()
+        self.move_to(0.0, 0.0)
+        print("GalvoController (SIMULATED) initialized")
 
-    def start_continuous(self, voltage_x, voltage_y, laser_power):
-        """Simulate continuous stimulation (still enforces safety checks!)."""
-        if self._is_emergency_stopped:
-            raise RuntimeError("Controller is emergency stopped! Cannot start continuous.")
+    def _write_galvo(self, x: float, y: float):
+        print(f"  [SIM] Galvo ({x:.3f}V, {y:.3f}V)")
 
-        # Scale laser power from 0-1 to 0-laser_max volts
-        power_volts = laser_power * self.laser_max
+    def _write_laser(self, volts: float):
+        print(f"  [SIM] Laser {volts:.3f}V")
 
-        # SAFETY CHECK (even in simulation!)
-        voltage_x, voltage_y = self._check_galvo_voltage(voltage_x, voltage_y, "start_continuous [SIM]")
-        power_volts = self._check_laser_voltage(power_volts, "start_continuous [SIM]")
-
-        # Update state
-        self._current_position = (voltage_x, voltage_y)
-        self._laser_on = True
-        self._record_voltage(voltage_x, voltage_y, power_volts, "start_continuous [SIM]")
-
-        print(f"  [SIM] Continuous stimulation started: position=({voltage_x:.3f}V, {voltage_y:.3f}V), "
-              f"laser={power_volts:.3f}V ({laser_power:.1%})")
-
-    def stop_continuous(self):
-        """Simulate stopping continuous stimulation."""
-        self._laser_on = False
-        self._current_position = (0.0, 0.0)
-        self._record_voltage(0.0, 0.0, 0.0, "stop_continuous [SIM]")
-        print(f"  [SIM] Continuous stimulation stopped: laser off, galvos centered")
-
-    def safety_stop(self):
-        """
-        Simulated safety stop.
-
-        Always attempts to make hardware safe, regardless of close() state.
-        """
-        self._current_position = (0.0, 0.0)
-        self._laser_on = False
-        print("  [SIM] Safety stop: galvos centered, laser off")
-    
-    def close(self):
-        """
-        Simulated cleanup with singleton release.
-
-        Even in simulation mode, properly releases the singleton and
-        uninstalls signal handlers.
-
-        Note: This method is idempotent - safe to call multiple times.
-        """
-        # Already closed - nothing to do
-        if self._is_closed:
-            return
-
-        self._is_closed = True
-
-        self.safety_stop()
-
-        # Uninstall signal handlers
-        self._uninstall_signal_handlers()
-
-        # Release singleton instance
-        GalvoController._instance = None
-
-        print("GalvoController (SIMULATED) closed (singleton released)")
+    def _close_tasks(self):
+        self._laser_task = self._galvo_task = None

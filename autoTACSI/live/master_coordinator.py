@@ -102,7 +102,8 @@ class MasterCoordinator:
         self.dual_channel = dual_channel
 
         # Current state (shared between threads)
-        self.state_lock = threading.Lock()
+        # Reentrant: a signal handler can interrupt the thread holding it
+        self.state_lock = threading.RLock()
         self.tracked_bots = []  # List[TrackedMicrobot]
         self.current_fluor_img = None  # Fluorescence image (for viewer)
         self.current_bf_img = None  # Brightfield image (for viewer, dual channel only)
@@ -159,15 +160,15 @@ class MasterCoordinator:
 
     def stop_detection(self):
         """Stop image monitoring and detection."""
+        # Stop stimulation first if running
+        if self.stimulation_running:
+            self._log("Stopping stimulation before stopping detection")
+            self.stop_stimulation()
+
         with self.state_lock:
             if not self.detection_running:
                 self._log("Detection not running")
                 return
-
-            # Stop stimulation first if running
-            if self.stimulation_running:
-                self._log("Stopping stimulation before stopping detection")
-                self._stop_stimulation_unsafe()
 
             self.detection_coord.stop()
             self.detection_running = False
@@ -190,17 +191,18 @@ class MasterCoordinator:
     def stop_stimulation(self):
         """Stop periodic stimulation."""
         with self.state_lock:
-            self._stop_stimulation_unsafe()
+            if not self.stimulation_running:
+                self._log("Stimulation not running")
+                return
+            self.stimulation_running = False
 
-    def _stop_stimulation_unsafe(self):
-        """Stop stimulation (call with lock held)."""
-        if not self.stimulation_running:
-            self._log("Stimulation not running")
-            return
-
+        # Outside the lock: the stimulation thread needs it to finish its cycle
         self.stim_coord.stop()
-        self.stimulation_running = False
         self._log("Stopped stimulation")
+
+    def emergency_stop(self):
+        """Laser off immediately and no further output. Safe from signal handlers."""
+        self.stim_coord.emergency_stop()
 
     def shutdown(self):
         """
@@ -211,13 +213,13 @@ class MasterCoordinator:
         """
         self._log("Shutting down MasterCoordinator...")
 
-        # Stop detection (will also stop stimulation if running)
+        # Laser first, so nothing that hangs or fails later can leave it on
+        if self.stimulation_running:
+            self.stop_stimulation()
+        self.stim_coord.shutdown()  # closes galvo if owned
+
         if self.detection_running:
             self.stop_detection()
-
-        # Shutdown stimulation coordinator (closes galvo if owned)
-        if self.stim_coord:
-            self.stim_coord.shutdown()
 
         self._log("Shutdown complete")
 

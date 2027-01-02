@@ -118,11 +118,12 @@ class StimulationCoordinator:
             return
 
         self.enabled = True
-        self.stop_event.clear()
+        # New event per run, so a thread from an earlier run can never be revived
+        self.stop_event = threading.Event()
         self.stim_count = 0
 
         # Start timer thread
-        self.timer_thread = threading.Thread(target=self._stim_loop, daemon=True)
+        self.timer_thread = threading.Thread(target=self._stim_loop, args=(self.stop_event,), daemon=True)
         self.timer_thread.start()
 
         print(f"StimulationCoordinator: Started (interval={self.interval}s, mode={self.mode})")
@@ -135,11 +136,21 @@ class StimulationCoordinator:
         self.enabled = False
         self.stop_event.set()
 
-        # Wait for thread to finish
+        # Wait for thread to finish (a pulse in progress is at most 1 second)
         if self.timer_thread and self.timer_thread.is_alive():
             self.timer_thread.join(timeout=2.0)
+            if self.timer_thread.is_alive():
+                print("StimulationCoordinator: Stimulation thread did not stop - emergency stop")
+                self.emergency_stop()
 
         print(f"StimulationCoordinator: Stopped (delivered {self.stim_count} stimulations)")
+
+    def emergency_stop(self):
+        """Laser off immediately and no further output. Takes no coordinator locks."""
+        self.stop_event.set()
+        galvo = self.galvo
+        if galvo:
+            galvo.emergency_stop()
 
     def shutdown(self):
         """
@@ -168,12 +179,16 @@ class StimulationCoordinator:
 
         print("[StimulationCoordinator] Shutdown complete")
 
-    def _stim_loop(self):
+    def _stim_loop(self, stop_event):
         """Main stimulation loop (runs in separate thread)."""
-        while self.enabled and not self.stop_event.is_set():
+        while not stop_event.is_set():
             try:
                 # Get current tracked bots from master
                 bots = self.get_bots()
+
+                # get_bots() can block; stop may have been requested meanwhile
+                if stop_event.is_set():
+                    break
 
                 # Stimulate based on mode
                 if self.mode == 'single':
@@ -187,7 +202,7 @@ class StimulationCoordinator:
                 print(f"StimulationCoordinator: Error in stim loop: {e}")
 
             # Wait for next interval
-            self.stop_event.wait(self.interval)
+            stop_event.wait(self.interval)
 
     def _stimulate_single(self, bots: List[TrackedMicrobot]):
         """
@@ -235,6 +250,9 @@ class StimulationCoordinator:
         power_volts = self._percent_to_volts(self.power_percent)
 
         for bot in bots:
+            if self.stop_event.is_set():
+                break
+
             # Check if stimulation enabled for this bot and voltage available
             if not bot.enabled_for_stimulation or bot.stimulation_voltage is None:
                 continue
@@ -273,8 +291,9 @@ class StimulationCoordinator:
         Args:
             duration: New duration in milliseconds
         """
-        if duration < 1:
-            print(f"StimulationCoordinator: Invalid duration {duration}ms (must be >= 1)")
+        if not 1 <= duration <= GalvoController.MAX_PULSE_MS:
+            print(f"StimulationCoordinator: Invalid duration {duration}ms "
+                  f"(must be 1-{GalvoController.MAX_PULSE_MS})")
             return
 
         self.duration = duration

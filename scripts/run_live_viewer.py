@@ -234,6 +234,7 @@ def setup_signal_handlers(app, coordinator):
     """Setup signal handlers for clean shutdown."""
     def signal_handler(signum, frame):
         print("\n\nSignal received, shutting down...")
+        coordinator.emergency_stop()  # laser off before anything else
         coordinator.shutdown()
         app.quit()
         sys.exit(0)

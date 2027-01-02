@@ -36,6 +36,14 @@ class CalibrationWorker(QThread):
         super().__init__(parent)
         self.galvo = galvo
         self.watch_folder = watch_folder
+        self._coordinator = None
+        self._cancelled = False
+
+    def cancel(self):
+        """Turn the laser off and end calibration."""
+        self._cancelled = True
+        if self._coordinator is not None:
+            self._coordinator.cancel()
 
     def run(self):
         """Run calibration in background thread."""
@@ -52,6 +60,9 @@ class CalibrationWorker(QThread):
                 delete_images_after_use=False,
                 interactive_prompt=False  # Skip terminal prompt - already confirmed
             )
+            self._coordinator = coordinator
+            if self._cancelled:
+                coordinator.cancel()
 
             self.status_update.emit("Running calibration... (see console and dialog windows)")
 
@@ -599,8 +610,14 @@ class StartupWindow(QMainWindow):
         """Handle calibration cancellation."""
         # Try to stop the worker thread
         if hasattr(self, '_calibration_worker') and self._calibration_worker is not None:
-            # Request interruption and wait briefly
-            self._calibration_worker.requestInterruption()
+            # Already handled here; don't also report it as an error
+            self._calibration_worker.error.disconnect(self._on_calibration_error)
+            self._calibration_worker.finished.disconnect(self._on_calibration_success)
+
+            # Laser off first, then let the worker finish
+            if self._calibration_galvo is not None:
+                self._calibration_galvo.emergency_stop()
+            self._calibration_worker.cancel()
             self._calibration_worker.wait(1000)  # Wait up to 1 second
 
         # Re-enable calibrate button
@@ -610,6 +627,13 @@ class StartupWindow(QMainWindow):
 
         # Clean up
         self._cleanup_calibration()
+
+    def closeEvent(self, event):
+        """Never leave the laser on if the window is closed during calibration."""
+        if getattr(self, '_calibration_worker', None) is not None:
+            self._calibration_progress.close()
+            self._on_calibration_cancelled()
+        event.accept()
 
     def _cleanup_calibration(self):
         """Clean up calibration resources."""
@@ -629,7 +653,7 @@ class StartupWindow(QMainWindow):
             if hasattr(self, '_calibration_worker') and self._calibration_worker is not None:
                 if self._calibration_worker.isRunning():
                     print("[Startup] Waiting for worker thread to finish...")
-                    self._calibration_worker.requestInterruption()
+                    self._calibration_worker.cancel()
                     self._calibration_worker.wait(2000)
 
                 # Clear the worker's reference to the galvo before deleting the worker

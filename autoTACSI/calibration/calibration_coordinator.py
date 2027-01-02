@@ -48,6 +48,12 @@ class CalibrationCoordinator:
         # For waiting on images
         self._new_image_path = None
         self._image_event = threading.Event()
+        self._cancelled = False
+
+    def cancel(self):
+        """Stop waiting for an image and turn the laser off. Callable from any thread."""
+        self._cancelled = True
+        self._image_event.set()
 
     def run_calibration(self):
         """
@@ -62,7 +68,7 @@ class CalibrationCoordinator:
         print("Instructions:")
         print("1. Remove filter so laser is visible on camera")
         print("2. Set NIS to save images to:", self.watch_folder)
-        print("3. Laser will fire at 2% power in each quadrant")
+        print(f"3. Laser will fire at {self.laser_power:.1%} power in each quadrant")
         print("4. Take image when laser is on")
         print("5. Click on laser spot in displayed image")
         print("="*70)
@@ -128,18 +134,24 @@ class CalibrationCoordinator:
         # 1. Clear event
         self._image_event.clear()
         self._new_image_path = None
+        if self._cancelled:
+            return None
         
         # 2. Turn on laser continuously
         print(f"  Turning on laser at ({voltage[0]:+.2f}V, {voltage[1]:+.2f}V)...")
-        self.galvo.start_continuous(voltage[0], voltage[1], self.laser_power)
-        
-        # 3. Wait for user to take image
-        print("  Waiting for image... (take picture in NIS now)")
-        success = self._image_event.wait(timeout=60)  # 60 second timeout
-        
-        # 4. Turn off laser
-        self.galvo.stop_continuous()
-        
+        try:
+            self.galvo.start_continuous(voltage[0], voltage[1], self.laser_power)
+
+            # 3. Wait for user to take image
+            print("  Waiting for image... (take picture in NIS now)")
+            success = self._image_event.wait(timeout=60)  # 60 second timeout
+        finally:
+            # 4. Turn off laser, whatever happened above
+            self.galvo.stop_continuous()
+
+        if self._cancelled:
+            return None
+
         if not success:
             print("  ERROR: Timeout waiting for image")
             return None

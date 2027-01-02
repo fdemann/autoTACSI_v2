@@ -98,6 +98,8 @@ class LiveImageViewer(QMainWindow):
     threshold_changed = Signal(object)  # Threshold value (float 0-255, or None for auto)
     circularity_changed = Signal(float)  # Circularity threshold (0.0-1.0)
 
+    closed = Signal()  # Viewer window closed by the user
+
     # Qt signals for stimulation controls
     # These are the viewer's OUTPUT - connect them to coordinator methods
     start_stim_clicked = Signal()  # Start stimulation button clicked
@@ -850,3 +852,4 @@ class LiveImageViewer(QMainWindow):
         """Handle window close event."""
         self.fps_timer.stop()
         event.accept()
+        self.closed.emit()

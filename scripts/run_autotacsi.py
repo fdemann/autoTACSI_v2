@@ -28,6 +28,7 @@ import sys
 import signal
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from autoTACSI.core import MicrobotDetector, StimulationController, Position
@@ -71,8 +72,18 @@ class AutoTACSIApplication:
         self.startup_window.start_detection.connect(self._on_start_detection)
         self.startup_window.show()
 
+        # Python only runs signal handlers between bytecodes, so give Qt's event
+        # loop a regular tick. Otherwise Ctrl+C is ignored while it is idle.
+        self._signal_tick = QTimer()
+        self._signal_tick.timeout.connect(lambda: None)
+        self._signal_tick.start(100)
+
         # Run event loop
-        return self.app.exec()
+        try:
+            return self.app.exec()
+        finally:
+            if self.coordinator:
+                self.coordinator.shutdown()
 
     def _on_start_detection(self, config):
         """Handle start detection signal from startup window."""
@@ -208,7 +219,7 @@ class AutoTACSIApplication:
             self.viewer.show()
 
             # Connect viewer close event to return to startup
-            self.viewer.destroyed.connect(self._on_viewer_closed)
+            self.viewer.closed.connect(self._on_viewer_closed)
 
         except Exception as e:
             print(f"\n✗ Error starting detection: {e}")
@@ -224,9 +235,9 @@ class AutoTACSIApplication:
         print("\nViewer closed. Shutting down detection...")
 
         # Shutdown coordinator (it handles galvo cleanup now)
-        if self.coordinator:
-            self.coordinator.shutdown()
-            self.coordinator = None
+        coordinator, self.coordinator = self.coordinator, None
+        if coordinator:
+            coordinator.shutdown()
 
         # Show startup window again
         if self.startup_window:
@@ -238,6 +249,7 @@ class AutoTACSIApplication:
         def signal_handler(signum, frame):
             print("\n\nSignal received, shutting down...")
             if self.coordinator:
+                self.coordinator.emergency_stop()  # laser off before anything else
                 self.coordinator.shutdown()
             self.app.quit()
             sys.exit(0)
